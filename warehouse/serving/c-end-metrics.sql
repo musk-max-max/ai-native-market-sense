@@ -183,12 +183,35 @@ SELECT 'quote.last_close_avg'::text AS metric_key,
        'daily'::text AS dataset,
        '直取'::text AS derivation
 UNION ALL
+-- L215（2026-12-14）口径统一：C 端「涨停/跌停家数」一律排除 ST / *ST 并显式披露排除数
+-- （BRD MKT-04「ST 排除并显式列 excluded_st」；docs/design/c-end-h5-v2.md:76「不静默过滤」）。
+-- 同一交易日在首页概览、涨跌停页（v_cend_limit_ladder_market）必须给出同一个数字，
+-- 否则 61 vs 57 这种跨页差异会被当成 bug。
 SELECT 'quote.limit_up_count',
-       (SELECT count(*) FROM dwd_daily_basic WHERE trade_date = (SELECT MAX(trade_date) FROM dwd_daily_basic) AND limit_status::numeric IN (2, 3))::text,
+       (SELECT count(*)
+          FROM dwd_daily_basic b
+          LEFT JOIN dim_instrument i USING (instrument_id)
+         WHERE b.trade_date = (SELECT MAX(trade_date) FROM dwd_daily_basic)
+           AND b.limit_status::numeric IN (2, 3)
+           AND NOT COALESCE(i.name ~ '(^|\*)ST', false))::text,
        '家', 'daily_basic', '派生'
 UNION ALL
 SELECT 'quote.limit_down_count',
-       (SELECT count(*) FROM dwd_daily_basic WHERE trade_date = (SELECT MAX(trade_date) FROM dwd_daily_basic) AND limit_status::numeric IN (5, 6))::text,
+       (SELECT count(*)
+          FROM dwd_daily_basic b
+          LEFT JOIN dim_instrument i USING (instrument_id)
+         WHERE b.trade_date = (SELECT MAX(trade_date) FROM dwd_daily_basic)
+           AND b.limit_status::numeric IN (5, 6)
+           AND NOT COALESCE(i.name ~ '(^|\*)ST', false))::text,
+       '家', 'daily_basic', '派生'
+UNION ALL
+SELECT 'quote.limit_st_excluded_count',
+       (SELECT count(*)
+          FROM dwd_daily_basic b
+          LEFT JOIN dim_instrument i USING (instrument_id)
+         WHERE b.trade_date = (SELECT MAX(trade_date) FROM dwd_daily_basic)
+           AND b.limit_status::numeric IN (2, 3, 5, 6)
+           AND COALESCE(i.name ~ '(^|\*)ST', false))::text,
        '家', 'daily_basic', '派生'
 UNION ALL
 SELECT 'flow.net_inflow_total',
@@ -196,7 +219,14 @@ SELECT 'flow.net_inflow_total',
        '元', 'moneyflow', '直取'
 UNION ALL
 SELECT 'flow.margin_financing_balance',
-       (SELECT SUM(financing_balance) FROM dwd_margin WHERE trade_date = (SELECT MAX(trade_date) FROM dwd_margin))::text,
+       -- L215（2026-12-14）覆盖完整性守卫：dwd_margin 按交易所（SSE/SZSE/BSE，见
+       -- warehouse/dwd/schema.sql 的 CHECK 约束）逐日披露。生产实测 2026-12-11 的 ODS 原始
+       -- 响应只有 SSE 一行（源端未出 SZSE/BSE），SUM 只加一个所 → 1.15 万亿，比前一日三所
+       -- 合计（2.21 万亿）凭空少 1.05 万亿。宁可 NULL（未知不表态，同 H4 口径）也不出失真值。
+       (SELECT CASE WHEN COUNT(DISTINCT exchange) < 3 THEN NULL
+                    ELSE SUM(financing_balance) END
+          FROM dwd_margin
+         WHERE trade_date = (SELECT MAX(trade_date) FROM dwd_margin))::text,
        '元', 'margin', '直取'
 UNION ALL
 SELECT 'flow.lhb_net_total',
@@ -345,6 +375,101 @@ LEFT JOIN sector_of s USING (instrument_id);
 
 COMMENT ON VIEW serving.v_cend_limit_ladder IS
   '涨跌停梯队（每行 = 一只当前涨跌停股，含板块归属 + 主力资金）';
+
+-- ============================================================
+-- V3b: v_cend_limit_ladder_market —— 涨跌停梯队市场级汇总（H3 m02407 唯一允许形态）
+-- 每行 = 一个交易日的一行汇总（本视图只产出最新交易日一行）
+-- ============================================================
+-- L215（2026-12-14）：C 端只允许市场级计数（H3 m02407），但最高连板与连板分布需要
+-- 跨日 island 窗口、ST 排除需要 dim_instrument.name 判定 —— 这些前端聚合器都做不到，
+-- 于是 /review/limits 长期显示「最高连板 —」「连板分布 当前无可统计样本」「已排除 0 家」。
+-- 改法：把聚合下推到 serving 层，一次算完 5 个数：up/down 家数、ST 排除家数、
+-- 最高连板、连板分布（jsonb 数组）。个股行仍由 v_cend_limit_ladder 提供（内部评测用），
+-- C 端页面只读本视图。
+--
+-- 口径：
+--  - 涨停 = limit_status::numeric IN (2, 3)（2=涨停 3=一字涨停，tushare 官方文档 doc_id=32，L212 更正）；
+--  - 跌停 = IN (5, 6)；
+--  - ST / *ST 按 dim_instrument.name 正则排除，且排除数显式输出（stExcludedCount，不静默过滤）；
+--  - 连板 = 交易日历相邻（day_idx+1）的连续涨停天数（island 技法，与
+--    v_cend_theme_sentiment_market 的 max_limit_streak 同算法，L214 先过滤后开窗）；
+--  - 最高连板只统计未被 ST 排除的标的（ST 连板不进 C 端展示）。
+-- 性能：limit_up_base 先 WHERE 过滤再开窗（~1900 行），不扫 11.7 万行全历史（同 L214）。
+CREATE OR REPLACE VIEW serving.v_cend_limit_ladder_market AS
+WITH market_day AS (
+    SELECT MAX(trade_date) AS trade_date FROM dwd_daily_basic
+),
+calendar AS (
+    SELECT trade_date,
+           ROW_NUMBER() OVER (ORDER BY trade_date) AS day_idx
+    FROM (SELECT DISTINCT trade_date FROM dwd_daily_basic) d
+),
+limit_up_base AS (
+    SELECT b.instrument_id,
+           c.trade_date,
+           c.day_idx,
+           LAG(c.day_idx) OVER w AS prev_idx
+    FROM dwd_daily_basic b
+    JOIN calendar c ON c.trade_date = b.trade_date
+    WHERE b.limit_status::numeric IN (2, 3)
+    WINDOW w AS (PARTITION BY b.instrument_id ORDER BY c.day_idx)
+),
+runs AS (
+    SELECT instrument_id,
+           trade_date,
+           SUM(CASE WHEN day_idx = prev_idx + 1 THEN 0 ELSE 1 END)
+               OVER (PARTITION BY instrument_id ORDER BY day_idx
+                     ROWS UNBOUNDED PRECEDING) AS run_id
+    FROM limit_up_base
+),
+streak AS (
+    SELECT instrument_id,
+           trade_date,
+           COUNT(*) OVER (PARTITION BY instrument_id, run_id) AS streak_days
+    FROM runs
+),
+today AS (
+    SELECT b.instrument_id,
+           b.trade_date,
+           b.limit_status::numeric AS limit_code,
+           b.as_of,
+           COALESCE(i.name ~ '(^|\*)ST', false) AS is_st
+    FROM dwd_daily_basic b
+    JOIN market_day d ON b.trade_date = d.trade_date
+    LEFT JOIN dim_instrument i USING (instrument_id)
+    WHERE b.limit_status::numeric IN (2, 3, 5, 6)
+),
+buckets AS (
+    SELECT d.trade_date,
+           jsonb_agg(jsonb_build_object('streak_days', t.streak_days,
+                                        'instrument_count', t.instrument_count)
+                     ORDER BY t.streak_days) AS streak_buckets
+    FROM market_day d
+    JOIN (
+        SELECT s.trade_date, s.streak_days, COUNT(*)::int AS instrument_count
+        FROM streak s
+        JOIN today tt ON tt.instrument_id = s.instrument_id AND tt.trade_date = s.trade_date
+        WHERE tt.limit_code IN (2, 3) AND NOT tt.is_st
+        GROUP BY s.trade_date, s.streak_days
+    ) t ON t.trade_date = d.trade_date
+    GROUP BY d.trade_date
+)
+SELECT d.trade_date,
+       (COUNT(*) FILTER (WHERE t.limit_code IN (2, 3) AND NOT t.is_st))::int AS up_count,
+       (COUNT(*) FILTER (WHERE t.limit_code IN (5, 6) AND NOT t.is_st))::int AS down_count,
+       (COUNT(*) FILTER (WHERE t.is_st))::int AS st_excluded_count,
+       (MAX(s.streak_days) FILTER (WHERE t.limit_code IN (2, 3) AND NOT t.is_st))::int AS max_streak_days,
+       COALESCE(b.streak_buckets, '[]'::jsonb) AS streak_buckets,
+       MAX(t.as_of) AS as_of,
+       GREATEST(0, EXTRACT(EPOCH FROM (now() - MAX(t.as_of))) * 1000)::bigint AS staleness_ms
+FROM market_day d
+JOIN today t ON true
+LEFT JOIN streak s ON s.instrument_id = t.instrument_id AND s.trade_date = d.trade_date
+LEFT JOIN buckets b ON b.trade_date = d.trade_date
+GROUP BY d.trade_date, b.streak_buckets;
+
+COMMENT ON VIEW serving.v_cend_limit_ladder_market IS
+  '涨跌停梯队市场级汇总（单交易日一行）：涨停/跌停家数（已排除 ST）+ ST 排除家数 + 最高连板 + 连板分布（H3 m02407 C 端唯一允许形态）';
 
 -- ============================================================
 -- V4: v_cend_portfolio_metrics —— 自选组合复盘（占位：等 watchlist API）

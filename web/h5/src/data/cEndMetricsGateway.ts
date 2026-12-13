@@ -79,6 +79,33 @@ export type StockMetricsResult =
   | { kind: 'ready'; data: StockMetrics }
   | ({ kind: 'error'; instrumentId: string } & GatewayError);
 
+/** 连板分布中的一档（纯计数，不含个股）。 */
+export interface LimitStreakBucketRow {
+  streak_days: number;
+  instrument_count: number;
+}
+
+/**
+ * 涨跌停市场级汇总（/v1/c-end/limits/summary，L215）。
+ *
+ * C 端页面唯一数据源：市场级计数已在 serving.v_cend_limit_ladder_market 里算好
+ * （跨日 island 窗口 + ST 排除），前端不再聚合个股行（H3 m02407）。
+ */
+export interface LimitLadderSummary {
+  trade_date: string | null;
+  up_count: number | null;
+  down_count: number | null;
+  st_excluded_count: number | null;
+  max_streak_days: number | null;
+  streak_buckets: readonly LimitStreakBucketRow[] | null;
+  as_of: string | null;
+}
+
+export type LimitLadderSummaryResult =
+  | { kind: 'ready'; summary: LimitLadderSummary }
+  | { kind: 'empty' }
+  | ({ kind: 'error' } & GatewayError);
+
 export type LimitLadderResult =
   | { kind: 'ready'; rows: readonly LimitLadderRow[] }
   | ({ kind: 'error' } & GatewayError);
@@ -87,6 +114,7 @@ export interface CEndMetricsGateway {
   getOverview(): Promise<OverviewResult>;
   getStockMetrics(instrumentId: string): Promise<StockMetricsResult>; // eslint-disable-line no-unused-vars
   getLimitLadder(): Promise<LimitLadderResult>;
+  getLimitLadderSummary(): Promise<LimitLadderSummaryResult>;
 }
 
 /** 默认实现：/v1/c-end/*（Q5：三处裸 fetch 统一走 authFetch 注入 Bearer）。 */
@@ -130,6 +158,20 @@ export class HttpCEndMetricsGateway implements CEndMetricsGateway {
       const json = (await res.json()) as { rows?: readonly LimitLadderRow[] };
       if (!Array.isArray(json.rows)) return { kind: 'error', status: res.status, network: false };
       return { kind: 'ready', rows: json.rows };
+    } catch {
+      return { kind: 'error', status: null, network: true };
+    }
+  }
+
+  async getLimitLadderSummary(): Promise<LimitLadderSummaryResult> {
+    try {
+      const res = await authFetch(`${this.baseUrl}/v1/c-end/limits/summary`);
+      handleUnauthorized(res.status);
+      if (!res.ok) return { kind: 'error', status: res.status, network: false };
+      const json = (await res.json()) as { summary?: LimitLadderSummary | null };
+      // 200 + summary:null = 当日无可统计样本（不是错误，也不是 0）
+      if (json.summary === null || json.summary === undefined) return { kind: 'empty' };
+      return { kind: 'ready', summary: json.summary };
     } catch {
       return { kind: 'error', status: null, network: true };
     }

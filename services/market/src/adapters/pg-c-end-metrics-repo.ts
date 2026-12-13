@@ -12,6 +12,7 @@ import type { Pool, PoolClient } from 'pg';
 import {
   type CEndMetricsRepo,
   type LimitLadderRow,
+  type LimitLadderSummaryRow,
   type MarketOverviewRow,
   type StockMetricsRow,
 } from '../ports/c-end-metrics-repo.js';
@@ -39,5 +40,13 @@ export class PgCEndMetricsRepo implements CEndMetricsRepo {
       'SELECT * FROM serving.v_cend_limit_ladder ORDER BY limit_pct DESC NULLS LAST, total_market_value DESC NULLS LAST LIMIT 100',
     );
     return rows;
+  }
+
+  async getLimitLadderSummary(): Promise<LimitLadderSummaryRow | null> {
+    // 视图本身已收敛到单交易日一行（market_day CTE）；这里不加 ORDER BY，避免多一次排序。
+    const { rows } = await this.pool.query<LimitLadderSummaryRow>(
+      'SELECT * FROM serving.v_cend_limit_ladder_market LIMIT 1',
+    );
+    return rows[0] ?? null;
   }
 }

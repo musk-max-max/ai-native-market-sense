@@ -47,8 +47,83 @@ def test_limit_ladder_case_rejects_legacy_misencoding() -> None:
 
 def test_market_overview_limit_counts_use_2_3_and_5_6() -> None:
     text = _text(METRICS_SQL)
-    assert "AND limit_status::numeric IN (2, 3))::text," in text, "quote.limit_up_count 须为 IN (2, 3)"
-    assert "AND limit_status::numeric IN (5, 6))::text," in text, "quote.limit_down_count 须为 IN (5, 6)"
+    assert "AND b.limit_status::numeric IN (2, 3)" in text, "quote.limit_up_count 须为 IN (2, 3)"
+    assert "AND b.limit_status::numeric IN (5, 6)" in text, "quote.limit_down_count 须为 IN (5, 6)"
+
+
+# ---------------------------------------------------------------------------
+# L215（2026-12-14）市场级汇总 + ST 显式排除 + margin 覆盖守卫。
+#
+# 根因 1：/review/limits 长期显示「最高连板 —」「连板分布 当前无可统计样本」
+#        「已排除 0 家」—— 前端聚合器（web/h5/src/data/limitLadderAggregate.ts）没有
+#        跨日 island 窗口，也拿不到 ST 标记，三项全是硬编码常量。
+#        改法：聚合下推到 serving.v_cend_limit_ladder_market（单行市场级汇总）。
+# 根因 2：dwd_margin 2026-12-11 源端只回 SSE 一行，SUM 让融资余额凭空掉 1.05 万亿。
+#        改法：当日交易所覆盖 < 3 → NULL（未知不表态，同 H4）。
+# ---------------------------------------------------------------------------
+
+
+def _market_ladder_view_text() -> str:
+    text = _text(METRICS_SQL)
+    match = re.search(
+        r"CREATE OR REPLACE VIEW serving\.v_cend_limit_ladder_market AS(.*?);\n", text, re.S
+    )
+    assert match is not None, "v_cend_limit_ladder_market 视图段可解析"
+    return match.group(1)
+
+
+def test_market_ladder_view_exists_and_is_single_row_per_day() -> None:
+    """C 端涨跌停页只允许市场级汇总（H3 m02407）：视图必须按 market_day 收敛成单行。"""
+    view = _market_ladder_view_text()
+    assert "market_day AS" in view
+    assert "SELECT MAX(trade_date) AS trade_date FROM dwd_daily_basic" in view
+    for column in (
+        "up_count",
+        "down_count",
+        "st_excluded_count",
+        "max_streak_days",
+        "streak_buckets",
+    ):
+        assert column in view, f"市场级汇总缺列：{column}"
+    # 视图不得输出任何个股标识（C 端禁个股名单）
+    assert "instrument_id," not in view.split("SELECT d.trade_date", 1)[1], "市场级视图不得输出个股行"
+
+
+def test_market_ladder_view_excludes_st_explicitly() -> None:
+    """ST / *ST 必须按名称正则显式排除，且排除数要能输出（不静默过滤）。"""
+    view = _market_ladder_view_text()
+    assert "'(^|\\*)ST'" in view, "ST 排除须用 dim_instrument.name 正则"
+    assert "dim_instrument" in view, "ST 标记来源必须是 dim_instrument.name"
+    assert "AS is_st" in view
+    assert "FILTER (WHERE t.is_st)" in view, "st_excluded_count 必须是独立计数"
+    assert "FILTER (WHERE t.limit_code IN (2, 3) AND NOT t.is_st)" in view, "up_count 须排除 ST"
+    assert "FILTER (WHERE t.limit_code IN (5, 6) AND NOT t.is_st)" in view, "down_count 须排除 ST"
+
+
+def test_market_ladder_view_streak_filters_before_windowing() -> None:
+    """连板窗口不得扫全历史（同 L214）：limit_up_base 先过滤涨停再开窗。"""
+    view = _market_ladder_view_text()
+    base = re.search(r"limit_up_base AS \((.*?)\n\),", view, re.S)
+    assert base is not None, "缺少 limit_up_base CTE"
+    assert "WHERE b.limit_status::numeric IN (2, 3)" in base.group(1), "窗口前必须先过滤涨停行"
+
+
+def test_market_overview_limit_counts_exclude_st() -> None:
+    """首页概览与涨跌停页必须同一口径：都排除 ST 并给出同一排除数。"""
+    text = _text(METRICS_SQL)
+    assert "quote.limit_st_excluded_count" in text, "概览须显式披露 ST 排除数"
+    overview = text.split("V3: v_cend_limit_ladder", 1)[0]
+    assert overview.count("AND NOT COALESCE(i.name ~ '(^|\\*)ST', false))::text,") == 2, (
+        "涨停/跌停家数都必须排除 ST"
+    )
+
+
+def test_margin_sum_requires_all_three_exchanges() -> None:
+    """margin 覆盖不足 3 所时置 NULL（未知不表态），不用部分合计冒充全市场。"""
+    metrics = _text(METRICS_SQL)
+    assert "COUNT(DISTINCT exchange) < 3 THEN NULL" in metrics, "概览 margin 缺覆盖守卫"
+    themes = _text(THEMES_SQL)
+    assert "COUNT(DISTINCT exchange) < 3 THEN NULL" in themes, "情绪序列 margin 缺覆盖守卫"
 
 
 def test_sentiment_market_uses_same_caliber() -> None:

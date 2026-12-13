@@ -7,8 +7,9 @@
  *    个股明细类型仍保留在 `LimitLadder.instrumentRows`，只供未来内部评测，页面不读取；
  *  - ST / *ST 排除必须显式标注，不静默过滤；
  *  - 口径为 provisional（临时近似规则），页面固定展示口径版本与范围说明；
- *  - 真实端点走 /v1/c-end/limits（serving.v_cend_limit_ladder per-instrument 行由
- *    limitLadderAggregate.aggregateLimitLadder 在前端聚合成市场级计数，行数据本身不进渲染）；
+ *  - 真实端点走 /v1/c-end/limits/summary（serving.v_cend_limit_ladder_market 单行市场级汇总，
+ *    L215：连板窗口与 ST 排除都在 serving 层算好；per-instrument 行端点 /v1/c-end/limits
+ *    保留给内部评测，C 端页面不再读取）；
  *  - DEV mock 模式回退 reviewGateway（demo 标识）；生产 reviewGateway=unavailable。
  */
 import { useEffect, useState } from 'react';
@@ -16,14 +17,14 @@ import { DataGapCard } from '../components/DataGapCard';
 import { ErrorBlock, LoadingBlock } from '../components/PageState';
 import { reviewGateway } from '../data/ai';
 import type { LimitLadder } from '../data/ai/types';
-import { aggregateLimitLadder } from '../data/limitLadderAggregate';
+import { ladderFromSummary } from '../data/limitLadderAggregate';
 import { cEndMetricsGateway } from '../data/cEndMetricsGateway';
 import type { GatewayError } from '../data/gateway';
 import { copy, errorCopy, MISSING, sourceLabel } from '../lib/copy';
 import { TID } from '../lib/testids';
 
 /**
- * 页面状态：真实端点走 /v1/c-end/limits（aggregateLimitLadder 汇总）；
+ * 页面状态：真实端点走 /v1/c-end/limits/summary（ladderFromSummary 直映射，无前端聚合）；
  * DEV mock 模式回退 reviewGateway（demo 数据）。生产构建 reviewGateway=unavailable
  * 但 cEnd 端点已接入，故 unavailable 仅在两个网关都不可用时出现。
  */
@@ -152,13 +153,14 @@ function LadderBody({ ladder }: { ladder: LimitLadder }) {
 }
 
 async function loadReal(): Promise<PageState> {
-  const result = await cEndMetricsGateway.getLimitLadder();
+  const result = await cEndMetricsGateway.getLimitLadderSummary();
   if (result.kind === 'error') {
     return { status: 'error', error: { status: result.status, network: result.network } };
   }
-  const ladder = aggregateLimitLadder(result.rows);
+  if (result.kind === 'empty') return { status: 'empty' };
+  const ladder = ladderFromSummary(result.summary);
   if (ladder === null) {
-    // 空行 或 时点不明 → 都按「无可统计样本」处理（H3：不用 0 冒充、不渲染无名数据）。
+    // 时点不明 / 计数未知 → 都按「无可统计样本」处理（H3：不用 0 冒充、不渲染无名数据）。
     return { status: 'empty' };
   }
   return { status: 'ready', ladder };

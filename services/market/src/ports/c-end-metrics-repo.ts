@@ -91,11 +91,38 @@ export interface LimitLadderRow {
   staleness_ms: string | null;
 }
 
+/** 连板分布中的一档（纯计数，不含个股）。 */
+export interface LimitStreakBucketRow {
+  streak_days: number;
+  instrument_count: number;
+}
+
+/**
+ * 涨跌停梯队市场级汇总（H3 m02407 C 端唯一允许形态，L215）。
+ *
+ * 消费 serving.v_cend_limit_ladder_market（单交易日一行）：
+ *  - up_count / down_count 已排除 ST / *ST；
+ *  - st_excluded_count 显式披露排除数（BRD MKT-04「ST 排除并显式列 excluded_st」）；
+ *  - max_streak_days / streak_buckets 由 serving 层 island 窗口算出（前端聚合器做不到）。
+ */
+export interface LimitLadderSummaryRow {
+  trade_date: string | null;
+  up_count: number | null;
+  down_count: number | null;
+  st_excluded_count: number | null;
+  max_streak_days: number | null;
+  streak_buckets: readonly LimitStreakBucketRow[] | null;
+  as_of: string | null;
+  staleness_ms: string | null;
+}
+
 export interface CEndMetricsRepo {
   /** 个股全维度（估值/盈利/成长/杠杆/流动性/股东/资金/技术面）。 */
   getStockMetrics(instrumentId: string): Promise<StockMetricsRow | null>;
   /** 首页多维度聚合（quote/flow/fundamental/sector/index/research）。 */
   getMarketOverview(): Promise<readonly MarketOverviewRow[]>;
-  /** 涨跌停梯队。 */
+  /** 涨跌停梯队（per-instrument 行，内部评测用；C 端页面不读）。 */
   getLimitLadder(): Promise<readonly LimitLadderRow[]>;
+  /** 涨跌停梯队市场级汇总（C 端页面唯一数据源）。 */
+  getLimitLadderSummary(): Promise<LimitLadderSummaryRow | null>;
 }

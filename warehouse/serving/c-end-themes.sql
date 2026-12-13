@@ -116,8 +116,8 @@ COMMENT ON VIEW serving.v_cend_theme_valuation_price IS
 -- 最高连板数 = 窗口函数按交易日相邻算 streak：全局交易日历 day_idx 相邻（+1）且
 -- limit-up 连续才延续 run，停牌/断档即新开 run（island 技法：SUM(new_run) 累积分组）。
 -- 涨跌家数 = dwd_stock_bar_daily close vs prev_close（prev_close NULL 首日不计入）；
--- 资金面 = dwd_moneyflow 全市场净流入合计 + dwd_margin 两交易所融资余额合计（与
--- c-end-metrics.sql L203 同口径）。
+-- 资金面 = dwd_moneyflow 全市场净流入合计 + dwd_margin 三交易所（SSE/SZSE/BSE）融资余额合计
+-- （与 c-end-metrics.sql L203 同口径；L215 起三所未齐当日置 NULL，不用部分合计冒充全市场）。
 -- L214（2026-12-14）性能：连板窗口原先对全历史 11.7 万行开窗（external merge sort
 -- 4832kB，实测 2028ms，撞 query_timeout=1000ms → 端点间歇 500）。改为 limit_up_base
 -- 先 WHERE limit_status IN (2,3) 再开窗（~1900 行），实测 190-252ms；输出经生产
@@ -181,8 +181,13 @@ day_flow AS (
     GROUP BY trade_date
 ),
 day_margin AS (
+    -- L215（2026-12-14）覆盖完整性守卫：dwd_margin 按交易所（SSE/SZSE/BSE）逐日披露，
+    -- 三所齐全才算当日全市场融资余额。生产实测 2026-12-11 源端只回了 SSE 一行，
+    -- 直接 SUM 会让当日序列凭空掉 1.05 万亿（1.15 vs 2.21 万亿）→ 前端「最新融资余额」失真。
+    -- 覆盖不足 3 所 → NULL（未知不表态，同 H4 口径），不用部分合计冒充全市场。
     SELECT trade_date,
-           SUM(financing_balance) AS margin_financing_balance
+           CASE WHEN COUNT(DISTINCT exchange) < 3 THEN NULL
+                ELSE SUM(financing_balance) END AS margin_financing_balance
     FROM dwd_margin
     GROUP BY trade_date
 )

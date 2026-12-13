@@ -6,6 +6,7 @@ import { createMarketPlugin } from '../src/plugin.js';
 import type {
   CEndMetricsRepo,
   LimitLadderRow,
+  LimitLadderSummaryRow,
   MarketOverviewRow,
   StockMetricsRow,
 } from '../src/ports/c-end-metrics-repo.js';
@@ -111,10 +112,28 @@ const FAKE_LIMIT_ROW: LimitLadderRow = {
   staleness_ms: '0',
 };
 
+const FAKE_LIMIT_SUMMARY: LimitLadderSummaryRow = {
+  trade_date: '2026-12-11',
+  up_count: 57,
+  down_count: 6,
+  st_excluded_count: 10,
+  max_streak_days: 5,
+  streak_buckets: [
+    { streak_days: 1, instrument_count: 42 },
+    { streak_days: 2, instrument_count: 11 },
+    { streak_days: 3, instrument_count: 3 },
+    { streak_days: 5, instrument_count: 1 },
+  ],
+  as_of: '2026-12-11T07:00:00+00:00',
+  staleness_ms: '0',
+};
+
 class FakeCEndMetricsRepo implements CEndMetricsRepo {
   overviewCalls = 0;
   stockCalls: string[] = [];
   limitCalls = 0;
+  limitSummaryCalls = 0;
+  limitSummary: LimitLadderSummaryRow | null = FAKE_LIMIT_SUMMARY;
 
   async getMarketOverview(): Promise<readonly MarketOverviewRow[]> {
     this.overviewCalls += 1;
@@ -130,6 +149,11 @@ class FakeCEndMetricsRepo implements CEndMetricsRepo {
   async getLimitLadder(): Promise<readonly LimitLadderRow[]> {
     this.limitCalls += 1;
     return [FAKE_LIMIT_ROW];
+  }
+
+  async getLimitLadderSummary(): Promise<LimitLadderSummaryRow | null> {
+    this.limitSummaryCalls += 1;
+    return this.limitSummary;
   }
 }
 
@@ -245,5 +269,48 @@ describe('c-end metrics routes', () => {
     assert.equal(body.rows[0].limit_status, 'up');
     assert.equal(typeof body.as_of, 'string');
     assert.equal(repo.limitCalls, 1);
+  });
+
+  it('returns market-level ladder summary (200, ST excluded, streak buckets)', async () => {
+    const repo = new FakeCEndMetricsRepo();
+    const app = createApp(repo);
+    const response = await app.inject({
+      method: 'GET',
+      url: '/v1/c-end/limits/summary',
+      headers: { authorization: `Bearer ${TOKEN}` },
+    });
+    assert.equal(response.statusCode, 200);
+    const body = JSON.parse(response.body);
+    assert.equal(body.summary.up_count, 57);
+    assert.equal(body.summary.down_count, 6);
+    assert.equal(body.summary.st_excluded_count, 10);
+    assert.equal(body.summary.max_streak_days, 5);
+    assert.deepEqual(body.summary.streak_buckets, [
+      { streak_days: 1, instrument_count: 42 },
+      { streak_days: 2, instrument_count: 11 },
+      { streak_days: 3, instrument_count: 3 },
+      { streak_days: 5, instrument_count: 1 },
+    ]);
+    // as_of 必须是数据时点（视图 as_of），不是服务器当前时间
+    assert.equal(body.as_of, '2026-12-11T07:00:00+00:00');
+    assert.equal(repo.limitSummaryCalls, 1);
+    // C 端汇总路由不得顺带拉个股行（H3 m02407：个股行不进 C 端路径）
+    assert.equal(repo.limitCalls, 0);
+  });
+
+  it('returns summary:null (200) when the market day has no data', async () => {
+    const repo = new FakeCEndMetricsRepo();
+    repo.limitSummary = null;
+    const app = createApp(repo);
+    const response = await app.inject({
+      method: 'GET',
+      url: '/v1/c-end/limits/summary',
+      headers: { authorization: `Bearer ${TOKEN}` },
+    });
+    assert.equal(response.statusCode, 200);
+    const body = JSON.parse(response.body);
+    assert.equal(body.summary, null);
+    // 无数据时不伪造 as_of
+    assert.equal(body.as_of, null);
   });
 });

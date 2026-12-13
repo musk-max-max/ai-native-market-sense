@@ -85,11 +85,25 @@ export function registerCEndMetricsRoutes(
   });
 
   // GET /c-end/limits
+  // per-instrument 行（serving.v_cend_limit_ladder）保留给内部评测；
+  // C 端页面只读 /c-end/limits/summary（H3 m02407 只允许市场级汇总）。
   app.get('/c-end/limits', async () => {
     const rows = await deps.metrics.getLimitLadder();
     return {
       rows,
       as_of: new Date().toISOString(),
+    };
+  });
+
+  // GET /c-end/limits/summary（L215：C 端涨跌停页唯一数据源）
+  // 市场级汇总单行：涨停/跌停家数（已排除 ST）+ ST 排除家数 + 最高连板 + 连板分布。
+  // 无数据 → 200 + summary:null（页面转 empty，不用 0 冒充、禁 500）。
+  app.get('/c-end/limits/summary', async () => {
+    const summary = await deps.metrics.getLimitLadderSummary();
+    return {
+      summary,
+      // as_of 取数据时点（视图 as_of），不是服务器时间：页面展示的是「数据截止到何时」。
+      as_of: summary?.as_of ?? null,
     };
   });
 
