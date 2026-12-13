@@ -220,3 +220,33 @@ def test_streak_has_no_full_history_window_over_daily_basic() -> None:
     # 窗口函数只能出现在 limit_up_base 里，且它的源必须是过滤后的行
     for m in re.finditer(r"WINDOW w AS \(PARTITION BY (\w+)\.instrument_id ORDER BY c\.day_idx\)", view):
         assert m.group(1) == "b", f"全历史窗口回归：PARTITION BY {m.group(1)}.instrument_id"
+
+# ---------------------------------------------------------------------------
+# L215（2026-12-14）跨页口径统一：市场级涨停/跌停家数与连板数一律排除 ST / *ST，
+# 与首页概览（c-end-metrics.sql 的 quote.limit_up_count / quote.limit_down_count）和
+# 涨跌停页（v_cend_limit_ladder_market）保持一致。
+#
+# 根因：同一天首页显示「涨停 61 家」、涨跌停页显示「涨停 57 家」，跨页差异会被当 bug；
+# 且 H3 m02407 要求 C 端不展示 ST 连板。排除数由概览的 quote.limit_st_excluded_count
+# 显式披露，属「不静默过滤」。
+# ---------------------------------------------------------------------------
+
+
+def test_sentiment_day_limits_excludes_st() -> None:
+    """市场级日涨停/跌停家数必须排除 ST / *ST（与首页概览同口径）。"""
+    view = _sentiment_market_view_text()
+    day_limits = re.search(r"day_limits AS \((.*?)\n\),", view, re.S)
+    assert day_limits is not None, "缺少 day_limits CTE"
+    body = day_limits.group(1)
+    assert "LEFT JOIN dim_instrument" in body, "day_limits 必须 join dim_instrument 取名称"
+    assert r"NOT COALESCE(i.name ~ '(^|\*)ST', false)" in body, "day_limits 必须排除 ST / *ST"
+
+
+def test_sentiment_streak_excludes_st() -> None:
+    """最高连板数不得统计 ST 连板（C 端不展示 ST 梯队，H3 m02407）。"""
+    view = _sentiment_market_view_text()
+    base = re.search(r"limit_up_base AS \((.*?)\n\),", view, re.S)
+    assert base is not None, "缺少 limit_up_base CTE"
+    body = base.group(1)
+    assert "LEFT JOIN dim_instrument" in body, "limit_up_base 必须 join dim_instrument"
+    assert r"AND NOT COALESCE(i.name ~ '(^|\*)ST', false)" in body, "连板底座必须排除 ST"

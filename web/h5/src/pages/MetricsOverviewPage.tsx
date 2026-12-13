@@ -10,7 +10,7 @@ import { useEffect, useState } from 'react';
 import { Card, Grid, List, Tabs } from 'antd-mobile';
 import { cEndMetricsGateway, type MarketOverviewMetric } from '../data/cEndMetricsGateway';
 import { gateway } from '../data/index';
-import { copy, MISSING } from '../lib/copy';
+import { copy, MISSING, derivationLabel } from '../lib/copy';
 import { Link, THEME_KEYS, type ThemeKey } from '../lib/router';
 
 const DOMAIN_TABS: readonly { key: string; testid: string }[] = [
@@ -58,7 +58,7 @@ function MetricRow({ metric }: { metric: MarketOverviewMetric }) {
       }
       description={
         <span data-testid="overview-metric-meta" style={{ fontSize: 12 }}>
-          {metric.dataset ?? MISSING} · {metric.derivation === 'derived' ? copy.metrics.derived : copy.metrics.direct}
+          {metric.dataset ?? MISSING} · {derivationLabel(metric.derivation)}
         </span>
       }
     >

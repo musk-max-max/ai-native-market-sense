@@ -43,6 +43,23 @@ export const SOURCE_LABELS: Readonly<Record<SourceValue, string>> = {
   platform_fundamental: '平台财报数据',
 };
 
+/**
+ * 「派生 / 直取」标记 → 展示文案。
+ *
+ * 取值来自 serving.v_cend_market_overview 的 derivation 列（warehouse/serving/c-end-metrics.sql），
+ * 存的**就是这两条文案本身**：'直取' / '派生'。
+ *
+ * L215 修复的缺陷：多维度概览页原先拿英文 'derived' 做比较 → 所有派生指标都被标成「直取」。
+ * 静默错误（数字正确、页面不报错，只是来源标记撒谎），违反「不隐藏数据链路」的口径要求。
+ *
+ * 未知/缺失一律按「派生」处理（fail-closed）：宁可多标派生，不可把派生说成直取。
+ */
+export function derivationLabel(derivation: string | null): string {
+  return derivation === copy.metrics.direct || derivation === 'direct'
+    ? copy.metrics.direct
+    : copy.metrics.derived;
+}
+
 /** 每个未命中的来源标识在 dev 模式只告警一次，避免同一页面重复刷屏。 */
 const warnedUnmappedSources = new Set<string>();
 

@@ -133,13 +133,16 @@ limit_up_base AS (
     -- L214：只保留涨停行再开窗口。streak 只由「涨停日是否连续」决定——非涨停行在
     -- 旧实现里唯一作用是打断 run（is_up=false → run_id+1），本身不产出 run_len，
     -- 所以先过滤再把 117083 行降到 ~1900 行，结果集逐行等价。
+    -- L215：ST / *ST 不进入 C 端连板统计（与 day_limits 同口径，ST 连板不展示）。
     SELECT b.instrument_id,
            c.trade_date,
            c.day_idx,
            LAG(c.day_idx) OVER w AS prev_idx
     FROM dwd_daily_basic b
     JOIN calendar c ON c.trade_date = b.trade_date
+    LEFT JOIN dim_instrument i USING (instrument_id)
     WHERE b.limit_status::numeric IN (2, 3)
+      AND NOT COALESCE(i.name ~ '(^|\*)ST', false)
     WINDOW w AS (PARTITION BY b.instrument_id ORDER BY c.day_idx)
 ),
 runs AS (
@@ -161,11 +164,17 @@ streaks AS (
     GROUP BY trade_date
 ),
 day_limits AS (
-    SELECT trade_date,
-           COUNT(*) FILTER (WHERE limit_status::numeric IN (2, 3)) AS limit_up_count,
-           COUNT(*) FILTER (WHERE limit_status::numeric IN (5, 6)) AS limit_down_count
-    FROM dwd_daily_basic
-    GROUP BY trade_date
+    -- L215（2026-12-14）口径统一：市场级涨停/跌停家数与首页概览（c-end-metrics.sql 的
+    -- quote.limit_up_count / quote.limit_down_count）以及涨跌停页（v_cend_limit_ladder_market）
+    -- 一律排除 ST / *ST。同一交易日三页必须同数字（61 vs 57 的跨页差异会被当 bug）。
+    -- 排除数由概览的 quote.limit_st_excluded_count 显式披露，此处不静默过滤。
+    SELECT b.trade_date,
+           COUNT(*) FILTER (WHERE b.limit_status::numeric IN (2, 3)) AS limit_up_count,
+           COUNT(*) FILTER (WHERE b.limit_status::numeric IN (5, 6)) AS limit_down_count
+    FROM dwd_daily_basic b
+    LEFT JOIN dim_instrument i USING (instrument_id)
+    WHERE NOT COALESCE(i.name ~ '(^|\*)ST', false)
+    GROUP BY b.trade_date
 ),
 day_bars AS (
     SELECT trade_date,
