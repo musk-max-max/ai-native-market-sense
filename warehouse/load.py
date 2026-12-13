@@ -137,6 +137,8 @@ FUNDAMENTAL_PK = ("instrument_id", "report_period", "statement_basis")
 # 研究数据集 DWD（7 张表）：列顺序与 schema.sql 一致；PK 见 *_PK。
 # 注意：这些表不做修订留痕（研究态 last-write-wins），不写 dwd_bar_revision。
 _RESEARCH_META_COLUMNS = ("source", "as_of", "fetched_at", "batch_id", "ingested_at")
+#: dwd_research_income 建表时没有 fetched_at 列（schema.sql 该表 meta 只有 source/as_of/batch_id/ingested_at）。
+_RESEARCH_META_COLUMNS_WITHOUT_FETCHED = ("source", "as_of", "batch_id", "ingested_at")
 
 DAILY_BASIC_COLUMNS = (
     "instrument_id",
@@ -330,6 +332,25 @@ FINA_INDICATOR_COLUMNS = (
 )
 FINA_INDICATOR_PK = ("instrument_id", "report_period")
 
+#: L210：dwd_research_income 列序与 schema.sql 一致（无 fetched_at / 无 report_period 列）。
+INCOME_COLUMNS = (
+    "instrument_id",
+    "announced_at",
+    "report_end_date",
+    "total_revenue",
+    "revenue",
+    "operating_cost",
+    "total_operating_cost",
+    "operating_profit",
+    "total_profit",
+    "net_profit",
+    "net_profit_parent",
+    "basic_eps",
+    "diluted_eps",
+    *_RESEARCH_META_COLUMNS_WITHOUT_FETCHED,
+)
+INCOME_PK = ("instrument_id", "report_end_date")
+
 INDEX_CLASSIFY_COLUMNS = (
     "index_code",
     "snapshot_date",
@@ -374,6 +395,8 @@ RESEARCH_TABLES: dict[str, tuple[str, tuple[str, ...], tuple[str, ...], str]] = 
     # KD-DSW-P2（A1 commit 9ebdb73）
     "stk_limit": ("dwd_stk_limit", STK_LIMIT_COLUMNS, STK_LIMIT_PK, "stk_limit"),
     "fina_indicator": ("dwd_fina_indicator", FINA_INDICATOR_COLUMNS, FINA_INDICATOR_PK, "fina_indicator"),
+    # L210
+    "income": ("dwd_research_income", INCOME_COLUMNS, INCOME_PK, "income"),
     "index_classify": ("dwd_index_classify", INDEX_CLASSIFY_COLUMNS, INDEX_CLASSIFY_PK, "index_classify"),
     "index_member_all": ("dwd_index_member_all", INDEX_MEMBER_ALL_COLUMNS, INDEX_MEMBER_ALL_PK, "index_member_all"),
 }

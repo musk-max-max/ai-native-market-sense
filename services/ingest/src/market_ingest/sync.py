@@ -1308,40 +1308,55 @@ def sync_research(
                     # L208 方案甲：按窗口内季末日逐期全市场拉取（VIP period 端点）。
                     # 不做 resume 收窄——收窄会永久错过新报告期，全窗口幂等重拉；
                     # set_checkpoint 只作观测（下次 resume 不参与窗口计算）。
-                    batch_id = f"{run_id}-{dataset}"
-                    current["batch"] = batch_id
-                    storage.create_batch(batch_id, dataset, adapter_name(source), clock())
+                    #
+                    # L210（C15 修复）：batch_id 必须含报告期。ods.write_batch 按
+                    # dt=<partition_date>/<batch_id>.json 落盘，而 fina_indicator/income 的
+                    # partition_date 取行内 report_end_date 最大值 → 若整段窗口共用一个
+                    # batch_id，同一 batch_id 会散落在多个 dt= 目录，loader 的 C15 幂等键
+                    # 唯一性校验直接拒绝落库（2026-12-13 生产 load exit 3）。
+                    # 因此逐期 create/finish，语义与 per_board 的 board_code 维度一致。
                     dataset_failed = False
                     for period in _period_dates(start, end):
                         if is_interrupted():
                             status, halted, dataset_failed = "interrupted", "interrupt_signal", True
                             break
+                        batch_id = f"{run_id}-{dataset}-{period:%Y%m%d}"
+                        current["batch"] = batch_id
+                        storage.create_batch(batch_id, dataset, adapter_name(source), clock())
                         rejected_before = storage.count_rejected(batch_id)
                         try:
                             rows = _fetch(dataset, trade_date=period)
                         except (QuotaExhaustedError, SourceAuthError, SchemaDriftError, SourceUnavailableError) as exc:
                             status, halted = BarsSyncService._classify_failure(exc)
                             _mark_consistency_blocked(dataset, period.isoformat())
+                            storage.finish_batch(
+                                batch_id,
+                                finished_at=clock(),
+                                status=status,
+                                row_count=0,
+                                rejected_count=storage.count_rejected(batch_id),
+                                note=halted,
+                            )
                             dataset_failed = True
                             break
+                        rejected_total = storage.count_rejected(batch_id) - rejected_before
                         _write(
                             dataset,
                             batch_id,
                             rows,
-                            storage.count_rejected(batch_id) - rejected_before,
+                            rejected_total,
                             as_of=_period_as_of(rows) or clock(),
+                        )
+                        storage.finish_batch(
+                            batch_id,
+                            finished_at=clock(),
+                            status="succeeded",
+                            row_count=len(rows),
+                            rejected_count=rejected_total,
                         )
                         days_done += 1
                         storage.set_checkpoint(dataset, _MARKET_SCOPE, period, run_id, clock())
                         checkpoints[dataset] = period.isoformat()
-                    storage.finish_batch(
-                        batch_id,
-                        finished_at=clock(),
-                        status=status if dataset_failed else "succeeded",
-                        row_count=rows_by_dataset[dataset],
-                        rejected_count=storage.count_rejected(batch_id),
-                        note=halted if dataset_failed else None,
-                    )
                     if dataset_failed:
                         break
                     continue

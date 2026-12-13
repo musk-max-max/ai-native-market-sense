@@ -1012,6 +1012,60 @@ def test_sync_research_per_period_iterates_quarter_ends_without_resume_narrowing
     assert guard.run_calls == 8
 
 
+def test_sync_research_per_period_batch_ids_are_unique_per_period(
+    tmp_path: Path,
+) -> None:
+    """L210 / C15 回归：per_period 每个报告期必须是独立 batch_id。
+
+    ods.write_batch 按 dt=<report_end_date>/<batch_id>.json 落盘；若整段窗口共用一个
+    batch_id，同一 batch_id 会出现在多个 dt= 目录，warehouse loader 的 C15 幂等键唯一性
+    校验会拒绝整次落库（2026-12-13 生产 load exit 3 的根因）。
+    """
+    import json
+
+    periods = [date(2024, 3, 31), date(2024, 6, 30)]
+    rows_by_period: dict[date, list[dict[str, object]]] = {
+        date(2024, 3, 31): [fina_row(end_date="20240331", ann_date="20240430")],
+        date(2024, 6, 30): [fina_row(end_date="20240630", ann_date="20240830", eps="11.0")],
+    }
+
+    def make_entries() -> list[dict[str, object]]:
+        return [
+            entry(
+                "fina_indicator_vip",
+                {"period": period.strftime("%Y%m%d"), "offset": 0, "limit": 6000},
+                rows_by_period[period],
+            )
+            for period in periods
+        ]
+
+    adapter, _, clock = _adapter(make_entries())
+    storage = SqliteStorage(":memory:")
+    ods_root = tmp_path / "ods"
+    result = sync_research(
+        adapter,
+        storage,
+        datasets=["fina_indicator"],
+        start=date(2024, 1, 1),
+        end=date(2024, 6, 30),
+        ods_root=ods_root,
+        clock=clock,
+    )
+    assert result.status == "succeeded"
+
+    # 每个批次文件的 batch_id 必须唯一（C15），且能反解出报告期。
+    batch_ids: list[str] = []
+    for path in sorted((ods_root / "fina_indicator").rglob("*.json")):
+        payload = json.loads(path.read_text())
+        batch_id = payload["batch_id"]
+        assert batch_id == path.stem, path
+        batch_ids.append(batch_id)
+    assert len(batch_ids) == 2
+    assert len(set(batch_ids)) == 2, batch_ids
+    assert batch_ids[0].endswith("-20240331")
+    assert batch_ids[1].endswith("-20240630")
+
+
 def test_period_dates_and_estimate_use_quarter_ends() -> None:
     # L208 方案甲：per_period 的迭代集合=窗口内季末日；750 天量级窗口 ≈ 8 个报告期。
     from market_ingest.sync import _period_dates

@@ -39,6 +39,10 @@ _DAILY_RESEARCH_ENDPOINTS: frozenset[str] = frozenset(
     {"top_list", "top_inst", "moneyflow", "margin", "hk_hold", "daily_basic", "index_daily", "stk_limit"}
 )
 
+#: 报告期（季频）研究接口：按行内 report_end_date 分区、按 (instrument_id, report_end_date) 排序。
+#: L210 起 fina_indicator 与 income 同属此类（两者都来自源侧 *_vip period 端点）。
+_PERIOD_RESEARCH_ENDPOINTS: frozenset[str] = frozenset({"fina_indicator", "income"})
+
 RESEARCH_ENDPOINTS: tuple[str, ...] = (
     "top_list",
     "top_inst",
@@ -49,6 +53,9 @@ RESEARCH_ENDPOINTS: tuple[str, ...] = (
     "index_daily",
     "stk_limit",
     "fina_indicator",
+    # L210：L208 只在适配层与 production-sync 加了 income（源侧 VIP period 端点），
+    # 漏了本白名单 → 生产 sync-research 报 unsupported research endpoint: 'income'。
+    "income",
     "index_classify",
     "index_member_all",
 )
@@ -229,7 +236,7 @@ def fundamental_rows(records: Sequence[FundamentalRecord]) -> list[dict[str, Any
 
 def partition_date_for(endpoint: str, rows: Sequence[Mapping[str, Any]], fallback: date) -> date:
     """研究批次的分区日：财务按报告期，快照按拉取日，其余按行内交易日/回退调用日。"""
-    if endpoint == "fina_indicator":
+    if endpoint in _PERIOD_RESEARCH_ENDPOINTS:
         values = [str(row.get("report_end_date")) for row in rows if row.get("report_end_date")]
         if values:
             return max(date.fromisoformat(value) for value in values)
@@ -257,7 +264,7 @@ def research_rows(rows: Sequence[Mapping[str, Any]], *, endpoint: str) -> list[d
     required: tuple[str, ...]
     if endpoint in _DAILY_RESEARCH_ENDPOINTS:
         required = ("trade_date",)
-    elif endpoint == "fina_indicator":
+    elif endpoint in _PERIOD_RESEARCH_ENDPOINTS:
         required = ("instrument_id", "report_end_date", "report_period")
     elif endpoint == "index_classify":
         required = ("index_code", "snapshot_date")
@@ -283,7 +290,7 @@ def research_rows(rows: Sequence[Mapping[str, Any]], *, endpoint: str) -> list[d
                 str(row.get("instrument_id") or row.get("exchange") or ""),
             )
         )
-    elif endpoint == "fina_indicator":
+    elif endpoint in _PERIOD_RESEARCH_ENDPOINTS:
         out.sort(key=lambda row: (str(row["instrument_id"]), str(row["report_end_date"])))
     elif endpoint == "index_classify":
         out.sort(

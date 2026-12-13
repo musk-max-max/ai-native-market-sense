@@ -55,6 +55,9 @@ ENDPOINT_SCHEMAS: dict[str, str] = {
     # 研究数据集第三批（A1 research-ods-smoke）：涨跌停价、财务指标、行业分类、指数成分快照。
     "stk_limit": "stk_limit.v1",
     "fina_indicator": "fina_indicator.v1",
+    # L210：L208 在 ingest 适配层与 production-sync 加了 income，warehouse 链路此前整体缺失
+    # → dwd_research_income 永远为空、v_cend_theme_fin_health 的 income CTE 空转。
+    "income": "income.v1",
     "index_classify": "index_classify.v1",
     "index_member_all": "index_member_all.v1",
 }
@@ -123,6 +126,8 @@ RESEARCH_ENDPOINTS: tuple[str, ...] = (
     # 第三批（KD-DSW-P2 / A1 commit 9ebdb73）
     "stk_limit",
     "fina_indicator",
+    # L210（与 ingest ods.py 白名单、build.py、load.py 同批补齐）
+    "income",
     "index_classify",
     "index_member_all",
 )
@@ -290,6 +295,15 @@ RESEARCH_ROW_SPECS: dict[str, dict[str, Any]] = {
         # revision_flag：A1 已把 tushare update_flag 映射为正式 canonical 名（C01），
         # 不再是源侧列名，因此不再需要 allowed_source_like 白名单。
         "text": ("revision_flag",),
+        "decimal": ("*",),
+    },
+    # L210：income（tushare income_vip per_period）与 fina_indicator 同构——季频、按报告期分区。
+    # 与 fina_indicator 的差别是数值列全是金额（元，numeric）而非比率，故 decimal=("*",)。
+    "income.v1": {
+        "required": ("report_end_date", "report_period"),
+        "trade_date": False,
+        "dates": ("report_end_date", "announced_at"),
+        "patterns": {"report_period": FUNDAMENTAL_REPORT_PERIOD_RE},
         "decimal": ("*",),
     },
     # 行业分类快照：dt=运行日，行内无 instrument_id/trade_date；index_code 为业务主键。

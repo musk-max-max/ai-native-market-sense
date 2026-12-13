@@ -558,13 +558,24 @@ CREATE TABLE IF NOT EXISTS dwd_research_new_share (
     ingested_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (instrument_id)
 );
 CREATE TABLE IF NOT EXISTS dwd_research_income (
-    instrument_id text NOT NULL, announced_at date, report_end_date date NOT NULL,
-    total_revenue numeric(20,2), revenue numeric(20,2), operating_cost numeric(20,2),
-    total_operating_cost numeric(20,2), operating_profit numeric(20,2), total_profit numeric(20,2),
-    net_profit numeric(20,2), net_profit_parent numeric(20,2),
-    basic_eps numeric(18,6), diluted_eps numeric(18,6),
-    source text NOT NULL, as_of timestamptz NOT NULL, batch_id text NOT NULL,
-    ingested_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (instrument_id, report_end_date)
+    instrument_id        text        NOT NULL,
+    announced_at         date,
+    report_end_date      date        NOT NULL,
+    total_revenue        numeric(20,2),
+    revenue              numeric(20,2),
+    operating_cost       numeric(20,2),
+    total_operating_cost numeric(20,2),
+    operating_profit     numeric(20,2),
+    total_profit         numeric(20,2),
+    net_profit           numeric(20,2),
+    net_profit_parent    numeric(20,2),
+    basic_eps            numeric(18,6),
+    diluted_eps          numeric(18,6),
+    source               text        NOT NULL,
+    as_of                timestamptz NOT NULL,
+    batch_id             text        NOT NULL,
+    ingested_at          timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (instrument_id, report_end_date)
 );
 CREATE TABLE IF NOT EXISTS dwd_research_balancesheet (
     instrument_id text NOT NULL, announced_at date, report_end_date date NOT NULL,

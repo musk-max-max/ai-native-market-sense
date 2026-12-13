@@ -130,6 +130,14 @@ RESEARCH_VALUE_FIELDS: dict[str, tuple[str, ...]] = {
         "previous_close","up_limit","down_limit","limit_pct","limit_pct_source",
         "asset_type","exchange",
     ),
+    # L210：income（利润表绝对值，元）。列序与 schema.sql 的 dwd_research_income 一致；
+    # report_end_date 是 PK 成员，故不出现在 value fields。
+    "income": (
+        "announced_at",
+        "total_revenue","revenue","operating_cost","total_operating_cost",
+        "operating_profit","total_profit","net_profit","net_profit_parent",
+        "basic_eps","diluted_eps",
+    ),
     "index_classify": (
         "industry_name","parent_code","level","industry_code","is_published",
         "classification_source","coverage",
@@ -209,6 +217,8 @@ class DwdState:
     #   index_member_all=(instrument_id, l1_code, l2_code, l3_code, snapshot_date)。
     stk_limit: dict[tuple[Any, ...], dict[str, Any]] = field(default_factory=dict)
     fina_indicator: dict[tuple[Any, ...], dict[str, Any]] = field(default_factory=dict)
+    # L210：income=(instrument_id, report_end_date)（对齐 schema.sql 的 dwd_research_income PK）。
+    income: dict[tuple[Any, ...], dict[str, Any]] = field(default_factory=dict)
     index_classify: dict[tuple[Any, ...], dict[str, Any]] = field(default_factory=dict)
     index_member_all: dict[tuple[Any, ...], dict[str, Any]] = field(default_factory=dict)
     # 已注册为研究 endpoint、但尚未建模的批次（如 A1 新增而 A2 未跟进）——显式暴露，不静默丢。
@@ -460,6 +470,8 @@ RESEARCH_KEY_FIELDS: dict[str, tuple[str, ...]] = {
     "margin": ("exchange", "trade_date"),
     "stk_limit": ("instrument_id", "trade_date"),
     "fina_indicator": ("instrument_id", "report_period"),
+    # L210：dwd_research_income 的 PK 是 (instrument_id, report_end_date)（无 report_period 列）。
+    "income": ("instrument_id", "report_end_date"),
     # index_classify / index_member_all 是快照：主键含 snapshot_date（由信封 as_of 的日期派生）。
     "index_classify": ("index_code", "snapshot_date"),
     "index_member_all": ("instrument_id", "l1_code", "l2_code", "l3_code", "snapshot_date"),
