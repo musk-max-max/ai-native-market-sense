@@ -1,5 +1,5 @@
 {
-  "version": 5,
+  "version": 6,
   "weights": {
     "struct": 0.2,
     "business": 0.3,
@@ -114,7 +114,7 @@
     "main"
   ],
   "limit_tolerance_pp": 0.5,
-  "ruleset_note": "v5（2026-11-05）：M04 加注册制新股上市前 5 交易日无涨跌幅（创/科/主板注册制起点）+ S 股优先；BIZ-01 与 M04 同步；规则条数不变。",
+  "ruleset_note": "v6（2026-12-13，L211）：BIZ-01 判定改为合取——百分比越界且收盘价不在交易所限价带才判违规（0.01 元最小变动单位使「正好封板」bar 的百分比越界，ECS 生产 5/5 命中合法封板）；RES-02 拆增速字段（*_yoy_pct/*_qoq_pct）单列上界 |x|≤1e9，水平百分比仍 |x|≤1000（生产实测 19034 条越界全在增速字段，最大 1.36e7）。规则条数与权重不变；v5（2026-11-05）：M04 加注册制新股上市前 5 交易日无涨跌幅（创/科/主板注册制起点）+ S 股优先；BIZ-01 与 M04 同步；规则条数不变。",
   "research_as_of": {
     "note": "RES-04 per-endpoint as_of 阈值（只对含 trade_date 的日频 endpoint 生效）：所有日频 endpoint 的 as_of 阈值统一为交易日 15:00（offset_days=0）。as_of 是数据代表的市场时点，不是抓取时间——hk_hold 持仓快照对应 T 收盘，T+1 上午才可从 tushare 取到属抓取侧约束，不进入 as_of 定义。财报/行业快照无 trade_date，时点校验由 RES-06/RES-08 承担。offset_days 相对 trade_date。",
     "default": {

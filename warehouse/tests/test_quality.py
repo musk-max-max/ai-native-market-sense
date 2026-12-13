@@ -196,3 +196,31 @@ def test_listed_at_missing_skips_limit_check_fail_closed(tmp_path):
     bars = [bar_row(trade_date=DAYS[-1], instrument_id="SSE:600900", prev_close="10.00", close="11.10", high="11.10", low="10.00", open="10.10")]
     report = run_quality_checks(_state(tmp_path, instrument=instrument, bars=bars))
     assert "BIZ-01" not in {r.rule_id for r in report.results if r.violations}
+
+
+def test_biz01_limit_up_at_exchange_price_is_not_flagged(tmp_path):
+    # L211 分位取整例外：prev=0.85、主板 10% → 涨停价 0.94（0.935 half-up）。
+    # 收盘 0.94 涨 10.5882% > 10.5pp 容差，但收盘价正好等于交易所限价，属合法封板 → 不报 BIZ-01。
+    bars = [bar_row(trade_date=DAYS[-1], open="0.86", high="0.94", low="0.84",
+                    close="0.94", prev_close="0.85")]
+    report = run_quality_checks(_state(tmp_path, bars=bars))
+    assert "BIZ-01" not in {v.rule_id for v in report.blocker_violations}
+
+
+def test_biz01_over_limit_without_matching_exchange_price_is_flagged(tmp_path):
+    # 同一基准下收盘 0.95 既越过 10.5pp 容差、又不等于涨停价 0.94 → 仍必须 blocker（例外不放宽分档）。
+    bars = [bar_row(trade_date=DAYS[-1], open="0.86", high="0.96", low="0.84",
+                    close="0.95", prev_close="0.85")]
+    report = run_quality_checks(_state(tmp_path, bars=bars))
+    hits = [v for v in report.blocker_violations if v.rule_id == "BIZ-01"]
+    assert hits
+    assert "不等于当日涨停价" in hits[0].detail
+
+
+def test_biz01_limit_down_at_exchange_price_is_not_flagged(tmp_path):
+    # 跌停对称：prev=0.66 → down=0.59（0.594 half-up 到 0.59），收盘 0.59 跌 -10.6061% 属合法跌停 → 不报。
+    # （生产实测样本：SZSE:000826 2026-12-08 prev 0.66 close 0.59。）
+    bars = [bar_row(trade_date=DAYS[-1], open="0.62", high="0.63", low="0.59",
+                    close="0.59", prev_close="0.66")]
+    report = run_quality_checks(_state(tmp_path, bars=bars))
+    assert "BIZ-01" not in {v.rule_id for v in report.blocker_violations}

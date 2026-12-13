@@ -44,7 +44,7 @@ RULE_META: dict[str, tuple[str, str]] = {
     "STRUCT-04": ("struct", "价格 > 0，volume/amount ≥ 0"),
     "STRUCT-05": ("struct", "价格小数位 ≤ 2（人民币分）"),
     "STRUCT-06": ("struct", "复权因子 > 0 且每根 bar 都有因子"),
-    "BIZ-01": ("business", "涨跌幅在当日板块限内（M04 时点规则：主板 10% / 主板 ST *2026-07-06 前 5%、之后 10% / 创业板 *2020-08-24 前 10%、之后 20% / 科创 20% / 北交所 2021-11-15 后 30%、之前不判 / 主板 S 股 5% / 首日不判 / 注册制新股上市后前 5 个交易日不判（科创 ≥2019-07-22、创业 ≥2020-08-24、主板 ≥2023-04-10））"),
+    "BIZ-01": ("business", "涨跌幅在当日板块限内（M04 时点规则：主板 10% / 主板 ST *2026-07-06 前 5%、之后 10% / 创业板 *2020-08-24 前 10%、之后 20% / 科创 20% / 北交所 2021-11-15 后 30%、之前不判 / 主板 S 股 5% / 首日不判 / 注册制新股上市后前 5 个交易日不判（科创 ≥2019-07-22、创业 ≥2020-08-24、主板 ≥2023-04-10））；百分比越界与收盘价不在交易所限价带两条件同时成立才判违规（0.01 元最小变动单位使「正好封板」的 bar 百分比越界，2026-12-13 L211）"),
     "BIZ-02": ("business", "涨跌幅基准 prev_close 缺失（告警，上市首日豁免）"),
     "BIZ-03": ("business", "ST 判定时点性限制（warn：当前名称快照 vs 历史交易日，L80）"),
     "COMP-01": ("completeness", "不生成周末 bar"),
@@ -53,7 +53,7 @@ RULE_META: dict[str, tuple[str, str]] = {
     "CONS-01": ("consistency", "prev_close 与前一日 close 一致（除权日/首日豁免）"),
     "CONS-02": ("consistency", "bar/因子引用的 instrument 必须存在于 dim_instrument"),
     "RES-01": ("completeness", "研究数据集交易日为工作日（weekday 体检，不含节假日；P1 接 trade_cal）"),
-    "RES-02": ("business", "研究指标量纲：仅 DWD canonical 字段；金额/量/市值非负，百分比 |x| ≤ 1000"),
+    "RES-02": ("business", "研究指标量纲：仅 DWD canonical 字段；金额/量/市值非负；水平百分比 |x| ≤ 1000；增速字段（*_yoy_pct/*_qoq_pct）单列上界 |x| ≤ 1e9（分母趋零天然爆炸，2026-12-13 L211）"),
     "RES-03": ("consistency", "研究数据 instrument_id 必须存在于 dim_instrument（指数/两融豁免；非 A 股命名空间显式豁免并计数）"),
     "RES-04": ("completeness", "研究批次 as_of 满足各 endpoint 的及时性阈值（默认交易日 15:00，所有日频 endpoint 统一；hk_hold 持仓快照对应 T 收盘，T+1 披露属抓取侧约束不进入 as_of 定义）且 fetched_at ≥ as_of"),
     "RES-05": ("business", "涨跌停原始价自洽且 limit_pct 交叉校验：previous_close>0、up_limit > previous_close > down_limit；limit_pct 非空时必须属于 {5,10,20,30}，按声明档重算后与 up_limit/down_limit 精确比对（按市场+报价单位取整：沪深 A half-up、北交所 A 涨停 floor/跌停 ceil、沪 B 0.001、深 B 0.01，均按交易所+报价单位；容差仅吸收浮点；H4 口径，A2 不派生，只独立验证派生档位）"),
@@ -225,6 +225,14 @@ RESEARCH_SIGNED_FIELDS = frozenset(
     {"change", "lhb_net_amount", "lhb_net_rate_pct", "net_buy_amount", "net_inflow_amount", "net_inflow_volume"}
 )
 RESEARCH_PCT_ABS_LIMIT = Decimal(1000)
+# 增速类字段（同比/环比 *_yoy_pct / *_qoq_pct）不是「水平值」，是「比率之比率」，分母趋零时
+# 量级天然爆炸：实测生产 ODS（2026-12-13）fina_indicator 97850 行里 q_profit_qoq_pct 最大
+# 13598002.7436、op_yoy_pct 2095555.0846、q_op_qoq_pct 1453206.6932……超过 ±1000 的 19034 条
+# 全部落在增速字段（其余 11 个研究端点 0 条）。用水平值护栏会误杀真实数据，因此增速字段单独
+# 用「非物理量级」上界兜底：只拦单位/数量级错误（如把比率当百分数重复乘 100 后 1e10 级），
+# 不拦真实的极端增速。口径变更记录：decisions L211（H4 复核待补）。
+RESEARCH_GROWTH_PCT_ABS_LIMIT = Decimal("1e9")
+RESEARCH_GROWTH_SUFFIXES = ("_yoy_pct", "_qoq_pct")
 # 契约 InstrumentId 的命名空间；不匹配者（如港股 HKEX:00700）在 RES-03 里显式豁免并计数。
 RESEARCH_ID_PATTERN = re.compile(r"^(SSE|SZSE|BSE):[0-9]{6}$")
 # 可能承载非 A 股标识的研究 endpoint；豁免必须计数，不许静默跳过。
@@ -463,20 +471,31 @@ def _check_bar_business(c: _Collector, state: DwdState, bar: dict[str, Any], con
     tolerance = Decimal(str(config["limit_tolerance_pp"]))
     change_pct = (bar["close"] / prev_close - 1) * PCT
     upper, lower = limit_pct + tolerance, -(limit_pct + tolerance)
+    # 分位取整例外（2026-12-13，L211）：0.01 元最小变动单位会让「收盘价正好是交易所限价」的
+    # bar 的百分比越界。例：prev=0.85、10% 档 → up=0.94（0.935 half-up），涨 10.5882% > 10.5pp。
+    # 判定改为合取：百分比越界 **且** 收盘价不在交易所限价带上，才判违规；收盘价等于限价
+    # （按 _expected_limit_prices 的交易所取整口径，容差只吸收十进制边界）说明是合法封板。
+    up_expected, down_expected, price_tolerance = _expected_limit_prices(iid, prev_close, limit_pct)
     if change_pct > upper:
-        c.flag(
-            "BIZ-01",
-            iid,
-            td,
-            f"涨幅 {change_pct:.4f}% 超过 {instrument['board']} 限制 {limit_pct}%（容差 {tolerance}pp）",
-        )
+        at_limit_up = abs(bar["close"] - up_expected) <= price_tolerance
+        if not at_limit_up:
+            c.flag(
+                "BIZ-01",
+                iid,
+                td,
+                f"涨幅 {change_pct:.4f}% 超过 {instrument['board']} 限制 {limit_pct}%（容差 {tolerance}pp），"
+                f"且收盘价 {bar['close']} 不等于当日涨停价 {up_expected}（分位取整）",
+            )
     elif change_pct < lower:
-        c.flag(
-            "BIZ-01",
-            iid,
-            td,
-            f"跌幅 {change_pct:.4f}% 超过 {instrument['board']} 限制 -{limit_pct}%（容差 {tolerance}pp）",
-        )
+        at_limit_down = abs(bar["close"] - down_expected) <= price_tolerance
+        if not at_limit_down:
+            c.flag(
+                "BIZ-01",
+                iid,
+                td,
+                f"跌幅 {change_pct:.4f}% 超过 {instrument['board']} 限制 -{limit_pct}%（容差 {tolerance}pp），"
+                f"且收盘价 {bar['close']} 不等于当日跌停价 {down_expected}（分位取整）",
+            )
 
 
 def _check_bar_completeness(c: _Collector, bar: dict[str, Any]) -> None:
@@ -651,6 +670,14 @@ def _check_research_row(
             continue
         if key.endswith("_pct"):
             if key in RESEARCH_SIGNED_FIELDS:
+                continue
+            if key.endswith(RESEARCH_GROWTH_SUFFIXES):
+                # 增速字段：只拦非物理量级（见 RESEARCH_GROWTH_PCT_ABS_LIMIT 注释）。
+                if abs(value) > RESEARCH_GROWTH_PCT_ABS_LIMIT:
+                    c.flag(
+                        "RES-02", iid, td,
+                        f"{endpoint}.{key}={value} 超出增速量纲（|x|≤1e9，增速字段上界）",
+                    )
                 continue
             if abs(value) > RESEARCH_PCT_ABS_LIMIT:
                 c.flag("RES-02", iid, td, f"{endpoint}.{key}={value} 超出百分比量纲（|x|≤1000）")

@@ -2321,3 +2321,16 @@ Open objectives: ①H3 正式回签 f58 前端快照（A7 已发）②H3 回签�
 - **门禁**：services/ingest pytest 229 passed + mypy 25 files clean + warehouse pytest 221 passed/2 skipped + sh -n + --help exit 0 + typecheck 10/10。
 - **估算**：~2 通/期 × 8 期 × 2 集 ≈ 32 通/次 ≪ 默认预算 1000；ODS 增量 ~18 万行（income 修正版重复行，dwd 落表按 PK 合并）。
 - **部署待 SSH cooldown**：ECS SSH 持续限流（CGNAT + MaxStartups 饱和），bundle + scp + 重建 ingest 镜像 + 跑 step 3c 延后；跑完 v_cend_theme_fin_health 应从 0 起量。
+
+## L211 BIZ-01 分位取整例外 + RES-02 增速字段上界（L0，2026-12-13）
+
+- **触发**：ECS 生产 `warehouse.load` 实测 `quality score=75.0 grade=black blocked=True`，20 条 blocker = BIZ-01×5 + RES-02×15（STRUCT-02 已由折叠去重归零）。两轮均为「规则误杀真实数据」，不是脏数据。
+- **BIZ-01 根因（分位取整）**：原判定只有百分比容差（`limit_tolerance_pp=0.5`），但 0.01 元最小变动单位会让「收盘价正好等于交易所限价」的 bar 百分比越界。实测 5/5 命中样本收盘价都**正好等于**限价：SSE:600340 prev 0.85→close 0.94（涨 10.5882% > 10.5pp，10% 档 up=0.94）、SSE:603359 同、SSE:600180 prev 0.55→0.61、SZSE:000826 prev 0.66→0.59（跌 -10.6061%）、SZSE:000826 prev 0.65→0.72。低价股越靠近分位边界越必然越界，属合法封板。
+- **BIZ-01 改法（`warehouse/quality/checks.py::_check_bar_business`）**：判定改为**合取**——百分比越界 **且** 收盘价不在交易所限价带才 blocker。限价带复用已有 `_expected_limit_prices(iid, prev_close, limit_pct)`（沪深 A 0.01 half-up、北交所 43/83/87/88/92 涨停 floor/跌停 ceil、沪 B 900xxx 0.001、深 B 200xxx 0.01），容差 ±0.005/±0.0005 只吸收十进制边界，**不放宽分档**。flag detail 追加「且收盘价 X 不等于当日涨停价 Y（分位取整）」，便于事后核对。
+- **RES-02 根因（增速字段量纲）**：全 ODS 扫描 fina_indicator 97850 行，超 ±1000 的 19034 条**全部**落在增速字段（q_profit_qoq 4434 / q_op_qoq 4322 / dt_netprofit_yoy 2910 / roe_yoy 2616 / op_yoy 2504 / netprofit_yoy 2424 / q_sales_qoq 244 / q_sales_yoy 206 / or_yoy 112 / tr_yoy 112 / eqt_yoy 76 / bps_yoy 68），其余 11 个研究端点 0 条。绝对值上界：q_profit_qoq_pct **13598002.7436**、op_yoy_pct 2095555.0846、q_op_qoq_pct 1453206.6932、q_sales_qoq_pct 565282.3165、netprofit_yoy_pct 415612.1246。**任何「合理量纲上界」（如 1e6）都会继续误杀真实数据**，故不能靠调阈值解决。
+- **RES-02 改法**：新增 `RESEARCH_GROWTH_PCT_ABS_LIMIT = Decimal("1e9")` 与 `RESEARCH_GROWTH_SUFFIXES = ("_yoy_pct", "_qoq_pct")`；`_check_research_row` 内 `*_pct` 分支先判增速后缀 → 只用 1e9 兜底（拦「比率被重复乘 100」这类单位错误），水平百分比仍走 ±1000。语义依据：同比/环比是「比率之比率」，分母趋零时量级天然爆炸，不是数据错误。
+- **配套改动**：`RULE_META` 的 BIZ-01/RES-02 文本同步（保留 "前 5 个交易日不判" 短语，`test_docs_sql_sync.py:137` 依赖）；`quality_config.json` version 5→6 + `ruleset_note` 记录 before/after；`docs/metrics/P0-metrics.md` §6 规则清单 + §9 变更记录新增 2026-12-13 行（含 before/after 与「待 H4 复核」）。
+- **新增回归 6 例**：`warehouse/tests/test_quality.py` test_biz01_limit_up_at_exchange_price_is_not_flagged（prev 0.85 close 0.94 不报）/ test_biz01_over_limit_without_matching_exchange_price_is_flagged（close 0.95 仍报，detail 含「不等于当日涨停价」）/ test_biz01_limit_down_at_exchange_price_is_not_flagged（prev 0.66 close 0.59 不报）；`warehouse/tests/test_research.py` test_res02_growth_field_extreme_value_is_allowed（6066.6705 / -1991.42 不报）/ test_res02_growth_field_beyond_physical_scale_blocks（1e10 报，detail 含「增速量纲」）/ test_res02_level_percentage_still_uses_1000_limit（turnover_rate_pct=12345 仍报）。
+- **门禁**：`python3 -m pytest warehouse/tests tests/data -q` → **388 passed, 2 skipped**（exit 0）。
+- **待办**：**待 H4 复核**（口径变更须 H4 签，签字前按本实现）；ECS 部署 + 重跑 `warehouse.load` 至 EXIT 0 → dwd 行数校验 → v_cend_* 真数据 → API /v1/c-end/*。
+- **L0 边界**：本轮只改规则判定与文档口径，未签任何 go-live；tushare 授权 0/3（红线①）仍属 owner。

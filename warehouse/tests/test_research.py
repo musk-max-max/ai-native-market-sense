@@ -388,3 +388,34 @@ def test_load_summary_exposes_exemptions(capsys):
     out = capsys.readouterr()
     assert rc == 0
     assert "exemptions={'RES-03': 2}" in out.out
+
+
+def test_res02_growth_field_extreme_value_is_allowed():
+    # L211：增速字段（*_yoy_pct/*_qoq_pct）分母趋零天然爆炸，生产实测 q_profit_qoq_pct 最大
+    # 1.36e7。6066.67 这类真实极端增速不得被水平值护栏 ±1000 误杀。
+    state = _mutated_state()
+    row = next(iter(state.daily_basic.values()))
+    row["netprofit_yoy_pct"] = Decimal("6066.6705")
+    row["q_profit_qoq_pct"] = Decimal("-1991.42")
+    report = run_quality_checks(state)
+    assert "RES-02" not in {v.rule_id for v in report.blocker_violations}
+
+
+def test_res02_growth_field_beyond_physical_scale_blocks():
+    # 仍保留兜底：增速字段超 1e9（如比率被重复乘 100）必须 blocker。
+    state = _mutated_state()
+    row = next(iter(state.daily_basic.values()))
+    row["netprofit_yoy_pct"] = Decimal("1e10")
+    report = run_quality_checks(state)
+    hits = [v for v in report.blocker_violations if v.rule_id == "RES-02"]
+    assert hits
+    assert "增速量纲" in hits[0].detail
+
+
+def test_res02_level_percentage_still_uses_1000_limit():
+    # 水平百分比（非增速）口径不变：turnover_rate_pct=12345 仍 blocker。
+    state = _mutated_state()
+    row = next(iter(state.daily_basic.values()))
+    row["turnover_rate_pct"] = Decimal("12345")
+    report = run_quality_checks(state)
+    assert "RES-02" in {v.rule_id for v in report.blocker_violations}
