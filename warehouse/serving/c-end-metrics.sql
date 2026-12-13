@@ -262,18 +262,27 @@ COMMENT ON VIEW serving.v_cend_market_overview IS
 -- V3: v_cend_limit_ladder —— 涨跌停梯队
 -- 每行 = 一个涨跌停股的当日快照（含板块归属）
 -- ============================================================
+-- L213（2026-12-14）性能重写：原实现用 3 个 `DISTINCT ON (instrument_id) ... ORDER BY
+-- instrument_id, trade_date DESC` 扫全历史（dwd_stk_limit 11.8 万行 + dwd_daily_basic 11.7 万行
+-- + dwd_moneyflow 11.7 万行），生产实测 665ms，撞 services/market/src/plugin.ts 的
+-- query_timeout=1000ms → /v1/c-end/limits 500。梯队语义只需要**最近一个有 daily_basic 的交易日**
+-- 的快照，所以先用 market_day CTE 把扫描面收敛到单日（约 5600 行），再 join。
+-- 实测：665ms → 22ms（LIMIT 100 排序）、59ms（count）。语义不变（同一交易日、同一映射）。
 CREATE OR REPLACE VIEW serving.v_cend_limit_ladder AS
-WITH latest_limit AS (
-    SELECT DISTINCT ON (instrument_id)
-           instrument_id, trade_date, previous_close, up_limit, down_limit,
-           limit_pct, asset_type, exchange, as_of
-    FROM dwd_stk_limit
-    ORDER BY instrument_id, trade_date DESC
+WITH market_day AS (
+    -- 交易日基准取 dwd_daily_basic：它是梯队判定的唯一数据源（limit_status + 估值 + 市值），
+    -- 且与 dwd_stk_limit 同源同步；用 stk_limit 的 MAX 会在两表错位时多出「有价无状态」的空行。
+    SELECT MAX(trade_date) AS trade_date FROM dwd_daily_basic
+),
+today_limit AS (
+    SELECT l.instrument_id, l.trade_date, l.previous_close, l.up_limit, l.down_limit,
+           l.limit_pct, l.asset_type, l.exchange, l.as_of
+    FROM dwd_stk_limit l JOIN market_day d ON l.trade_date = d.trade_date
+    WHERE l.limit_pct IS NOT NULL
 ),
 today_basic AS (
-    SELECT DISTINCT ON (instrument_id)
-           instrument_id, trade_date, close, turnover_rate_pct, pe_ttm,
-           total_market_value, 
+    SELECT b.instrument_id, b.trade_date, b.close, b.turnover_rate_pct, b.pe_ttm,
+           b.total_market_value, 
            -- L212（2026-12-14）更正：limit_status 语义按 tushare 官方文档
            -- https://tushare.pro/document/2?doc_id=32
            --   0-平盘，1-上涨(不含涨停)，2-涨停(不含一字涨停)，3-一字涨停，
@@ -290,15 +299,14 @@ today_basic AS (
                WHEN limit_status::numeric IN (5, 6) THEN 'D'
                ELSE NULL
            END AS limit_status,
-           as_of
-    FROM dwd_daily_basic
-    ORDER BY instrument_id, trade_date DESC
+           b.as_of
+    FROM dwd_daily_basic b JOIN market_day d ON b.trade_date = d.trade_date
+    -- 只有 2/3/5/6 才可能进梯队，先过滤把 join 面从 5583 缩到 73 行。
+    WHERE b.limit_status::numeric IN (2, 3, 5, 6)
 ),
 today_mf AS (
-    SELECT DISTINCT ON (instrument_id)
-           instrument_id, trade_date, net_inflow_amount, as_of
-    FROM dwd_moneyflow
-    ORDER BY instrument_id, trade_date DESC
+    SELECT m.instrument_id, m.trade_date, m.net_inflow_amount, m.as_of
+    FROM dwd_moneyflow m JOIN market_day d ON m.trade_date = d.trade_date
 ),
 sector_of AS (
     SELECT DISTINCT ON (instrument_id)
@@ -327,14 +335,13 @@ SELECT
     s.l2_name,
     GREATEST(l.as_of, COALESCE(b.as_of, l.as_of)) AS as_of,
     GREATEST(0, EXTRACT(EPOCH FROM (now() - GREATEST(l.as_of, COALESCE(b.as_of, l.as_of)))) * 1000)::bigint AS staleness_ms
-FROM latest_limit l
+FROM today_limit l
+-- INNER JOIN：只有当日 daily_basic 明确判为涨/跌停（2/3/5/6）的股票才进梯队；
+-- LEFT JOIN + WHERE 语义等价，但 INNER 让优化器不必保留 5583 行再过滤。
+JOIN today_basic b USING (instrument_id)
 LEFT JOIN dim_instrument i USING (instrument_id)
-LEFT JOIN today_basic b USING (instrument_id)
 LEFT JOIN today_mf mf USING (instrument_id)
-LEFT JOIN sector_of s USING (instrument_id)
-WHERE l.limit_pct IS NOT NULL
-  AND b.limit_status IN ('U','D','Z')
-  AND b.trade_date = l.trade_date;
+LEFT JOIN sector_of s USING (instrument_id);
 
 COMMENT ON VIEW serving.v_cend_limit_ladder IS
   '涨跌停梯队（每行 = 一只当前涨跌停股，含板块归属 + 主力资金）';

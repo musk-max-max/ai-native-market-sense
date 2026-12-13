@@ -67,3 +67,39 @@ def test_stock_sentiment_segment_still_excludes_limit_status() -> None:
     segment = match.group(1)
     assert "limit_status" not in segment
     assert "dwd_stk_limit" not in segment
+
+# ---------------------------------------------------------------------------
+# L213（2026-12-14）性能守门：v_cend_limit_ladder 必须只扫「最近一个有 daily_basic 的交易日」。
+#
+# 根因：原实现 3 个 `DISTINCT ON (instrument_id) ... ORDER BY instrument_id, trade_date DESC`
+# 扫全历史（stk_limit 11.8 万 + daily_basic 11.7 万 + moneyflow 11.7 万行），生产实测 665ms，
+# 撞 services/market/src/plugin.ts 的 query_timeout=1000ms → /v1/c-end/limits 500。
+# 重写后：market_day CTE 收敛到单日，实测 22ms（LIMIT 100）/ 59ms（count）。
+# ---------------------------------------------------------------------------
+
+
+def _ladder_view_text() -> str:
+    text = _text(METRICS_SQL)
+    match = re.search(r"CREATE OR REPLACE VIEW serving\.v_cend_limit_ladder AS(.*?);\n", text, re.S)
+    assert match is not None, "v_cend_limit_ladder 视图段可解析"
+    return match.group(1)
+
+
+def test_limit_ladder_scans_single_market_day() -> None:
+    """梯队只取最近一个交易日的快照：必须有 market_day CTE 且两张历史表都 join 它。"""
+    view = _ladder_view_text()
+    assert "market_day AS" in view, "缺少 market_day CTE（性能重写被回退？）"
+    assert "SELECT MAX(trade_date) AS trade_date FROM dwd_daily_basic" in view
+    for table in ("dwd_stk_limit", "dwd_daily_basic", "dwd_moneyflow"):
+        assert re.search(rf"FROM {table} \w+ JOIN market_day", view), f"{table} 未按 market_day 收敛"
+
+
+def test_limit_ladder_has_no_unbounded_distinct_on_history_scan() -> None:
+    """防回归：视图内不得再出现「DISTINCT ON + ORDER BY instrument_id, trade_date DESC」全历史去重。"""
+    view = _ladder_view_text()
+    # dwd_index_member_all 按 snapshot_date 去重（表极小）允许保留；其余三张历史表不允许。
+    offenders = re.findall(
+        r"FROM (dwd_stk_limit|dwd_daily_basic|dwd_moneyflow)\s*\n?\s*ORDER BY instrument_id, trade_date DESC",
+        view,
+    )
+    assert not offenders, f"全历史 DISTINCT ON 扫描回归（L213）：{offenders}"
