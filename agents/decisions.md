@@ -2357,3 +2357,28 @@ Open objectives: ①H3 正式回签 f58 前端快照（A7 已发）②H3 回签�
 - **待办**：待 H4 复核（口径变更须 H4 签，签字前按本实现）；ECS 重应用 schema.sql 索引段 + 重跑 load 后复验 v_cend_limit_ladder（应为 61 涨停/12 跌停量级，非 2869/64）。
 - **L0 边界**：本轮未签任何 go-live；tushare 授权 0/3（红线①）仍属 owner。
 
+
+## L213 v_cend_limit_ladder 单交易日收敛（L0，2026-12-14）
+
+- **触发**：L212 部署后 3 个 C 端端点恢复 200，但 /v1/c-end/limits 仍 500（实测 t=1.014s，正好撞 services/market/src/plugin.ts:115-121 的 query_timeout: 1000）。EXPLAIN ANALYZE 显示 Execution Time **665.980ms**（shared hit=114606），余量太薄：并发/缓存冷热一抖动就越界。
+- **根因**：视图里 3 个 DISTINCT ON (instrument_id) ... ORDER BY instrument_id, trade_date DESC 分别扫**全历史** dwd_stk_limit（118808 行）+ dwd_daily_basic（117083 行）+ dwd_moneyflow（117205 行）。梯队语义只需要「最近一个交易日的快照」，但原实现每次都先把 11.7 万行按标的去重成 5583 行再 join，其中 5510 行随后被 limit_status IN ('U','D','Z') 过滤掉。
+- **改法**（commit 6517d3c）：新增 market_day AS (SELECT MAX(trade_date) AS trade_date FROM dwd_daily_basic)，三个历史 CTE 全部 JOIN market_day ON trade_date = d.trade_date；today_basic 内先按 limit_status::numeric IN (2,3,5,6) 过滤（5583→73 行）；主查询 LEFT JOIN today_basic + WHERE 改 INNER JOIN。**语义不变**：同一交易日、同一 L212 编码映射、同一列集合。
+- **实测**：ORDER BY ... LIMIT 100 **665.980ms → 22.319ms**；count(*) 59.218ms。端点 /v1/c-end/limits **500 → 200 (t=0.562s)**，行数 73 = 61 涨停 + 12 跌停，与价格派生真值一致。
+- **交易日基准选 daily_basic 而非 stk_limit**：梯队判定四要素（limit_status / 估值 / 市值 / 换手）全在 daily_basic，stk_limit 只提供限价；若按 stk_limit 的 MAX 取日，两表错位时会多出「有价无状态」的空行。
+- **新增 2 例守门**（warehouse/tests/test_cend_limit_encoding.py）：test_limit_ladder_scans_single_market_day（market_day CTE 存在 + 三表都 join 它）、test_limit_ladder_has_no_unbounded_distinct_on_history_scan（三张历史表不得再出现全历史 DISTINCT ON）。dwd_index_member_all 按 snapshot_date 去重属表极小场景，豁免。
+- **门禁**：python3 -m pytest warehouse/tests -q → **236 passed, 2 skipped**（L212 的 234 + 新 2 例）。
+- **ECS 复验**：/v1/c-end/{limits, themes/money-sentiment, stocks/:id/themes/fin-health, stocks/:id/themes/valuation-price} 全 200（0.562s / 0.813s / 0.016s / 0.009s）。
+- **待办**：待 H4 复核（口径变更须 H4 签，签字前按本实现）；web 镜像重建中（含 limit_status 文案改动）。
+- **L0 边界**：本轮未签任何 go-live；tushare 授权 0/3（红线①）仍属 owner。
+
+## L214 v_cend_theme_sentiment_market 连板窗口先过滤后开窗（L0，2026-12-14）
+
+- **触发**：/v1/c-end/themes/money-sentiment?window=30d 间歇 500（连测 200 t=1.032s / 500 t=1.048s / 200 t=1.025s，三次全部贴 1000ms 线）。EXPLAIN ANALYZE Execution Time **2028.355ms**（shared hit=14394 + temp read/write 604/606 块）。
+- **根因**：streak 链路 base CTE 对 dwd_daily_basic **全量 117083 行 × 5583 标的**做 LAG(is_up) + LAG(day_idx) 窗口，触发 external merge sort（Disk: 4832kB），随后 runs 再叠两次 WindowAgg + 一次 Incremental Sort，全部只为了算出「哪些涨停日是连续的」。
+- **改法**（关键等价性论证）：非涨停行在旧实现里**唯一作用**是打断 run（is_up=false → run_id 每次 +1），自身不产出 run_len（外层 WHERE is_up 已过滤）。因此把 WHERE limit_status::numeric IN (2, 3) 提到窗口**之前**，结果集逐行等价。CTE 改名 base → limit_up_base，runs 的 CASE 简化为 day_idx = prev_idx + 1（不再需要 is_up/prev_up 两列）。
+- **实测**：Execution Time **2028.355ms → 224.238 / 190.034 / 251.892ms**（三次）；Sort Method external merge 4832kB → quicksort 27kB；temp 读写块归零。端点连测 5 次全 200：0.293 / 0.196 / 0.234 / 0.247 / 0.234s（原 1.03s）。
+- **语义不变已用生产数据证明**：重应用视图前后 dump 21 个交易日的 max_limit_streak，`diff` 输出 **IDENTICAL**（2026-11-13=4、11-16=4、11-17=5 …）。
+- **新增 2 例守门**（warehouse/tests/test_cend_limit_encoding.py）：test_streak_window_filters_limit_up_rows_before_windowing（limit_up_base CTE 内必须 FROM dwd_daily_basic + WHERE limit_status IN (2,3) + LAG）、test_streak_has_no_full_history_window_over_daily_basic（旧裸 base CTE 不得回归 + WINDOW w 的 PARTITION BY 只能绑定过滤后的别名 b）。注意：正则断言旧 CTE 不存在必须用 `(?m)^base AS \(` 行首锚定，否则会被 limit_up_base 子串误命中。
+- **门禁**：warehouse/tests **240 passed, 2 skipped**；services/market **178 passed, 0 fail**。
+- **web 镜像**：ECS /tmp/webbuild.log 出现 BUILD_EXIT=0（node:22-alpine 层 56MB 耗时 ~600s），镜像 market-sense-e2e-web:l212 已构建完成，待替换容器。
+- **L0 边界**：本轮未签任何 go-live；tushare 授权 0/3（红线①）仍属 owner。

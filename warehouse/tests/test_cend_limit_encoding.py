@@ -103,3 +103,45 @@ def test_limit_ladder_has_no_unbounded_distinct_on_history_scan() -> None:
         view,
     )
     assert not offenders, f"全历史 DISTINCT ON 扫描回归（L213）：{offenders}"
+
+# ---------------------------------------------------------------------------
+# L214（2026-12-14）性能守门：v_cend_theme_sentiment_market 的最高连板数不得对全历史
+# 11.7 万行开窗口。
+#
+# 根因：旧实现 base CTE 对 dwd_daily_basic 全量（117083 行 × 5583 标的）做
+# LAG(is_up) + 两次 WindowAgg + external merge sort（disk 4832kB），
+# EXPLAIN ANALYZE Execution Time 2028ms，撞 query_timeout=1000ms →
+# /v1/c-end/themes/money-sentiment 间歇 500（连测 200/500/200，t≈1.03s）。
+# 重写后：先 WHERE limit_status IN (2,3) 把 117083 行降到 ~1900 行再开窗口。
+# ---------------------------------------------------------------------------
+
+
+def _sentiment_market_view_text() -> str:
+    text = _text(THEMES_SQL)
+    match = re.search(
+        r"CREATE OR REPLACE VIEW serving\.v_cend_theme_sentiment_market AS(.*?);\n", text, re.S
+    )
+    assert match is not None, "v_cend_theme_sentiment_market 视图段可解析"
+    return match.group(1)
+
+
+def test_streak_window_filters_limit_up_rows_before_windowing() -> None:
+    """连板数只由涨停日连续性决定：窗口前必须先过滤 limit_status IN (2,3)。"""
+    view = _sentiment_market_view_text()
+    base = re.search(r"limit_up_base AS \((.*?)\n\),", view, re.S)
+    assert base is not None, "缺少 limit_up_base CTE（L214 重写被回退？）"
+    body = base.group(1)
+    assert "FROM dwd_daily_basic" in body
+    assert "WHERE b.limit_status::numeric IN (2, 3)" in body, "窗口前必须过滤涨停行"
+    assert "LAG(c.day_idx) OVER w" in body
+
+
+def test_streak_has_no_full_history_window_over_daily_basic() -> None:
+    """防回归：streak 链路上不得对 dwd_daily_basic 全量做 PARTITION BY instrument_id 窗口。"""
+    view = _sentiment_market_view_text()
+    # 旧 CTE 名是裸 base（新实现叫 limit_up_base，正则需行首锚定避免子串误命中）
+    assert not re.search(r"(?m)^base AS \(", view), "旧 base CTE 回归（L214 已改为 limit_up_base）"
+    assert view.count("FROM dwd_daily_basic") >= 1
+    # 窗口函数只能出现在 limit_up_base 里，且它的源必须是过滤后的行
+    for m in re.finditer(r"WINDOW w AS \(PARTITION BY (\w+)\.instrument_id ORDER BY c\.day_idx\)", view):
+        assert m.group(1) == "b", f"全历史窗口回归：PARTITION BY {m.group(1)}.instrument_id"

@@ -118,6 +118,10 @@ COMMENT ON VIEW serving.v_cend_theme_valuation_price IS
 -- 涨跌家数 = dwd_stock_bar_daily close vs prev_close（prev_close NULL 首日不计入）；
 -- 资金面 = dwd_moneyflow 全市场净流入合计 + dwd_margin 两交易所融资余额合计（与
 -- c-end-metrics.sql L203 同口径）。
+-- L214（2026-12-14）性能：连板窗口原先对全历史 11.7 万行开窗（external merge sort
+-- 4832kB，实测 2028ms，撞 query_timeout=1000ms → 端点间歇 500）。改为 limit_up_base
+-- 先 WHERE limit_status IN (2,3) 再开窗（~1900 行），实测 190-252ms；输出经生产
+-- 21 个交易日逐行 diff 验证与旧实现完全一致。
 -- ============================================================
 CREATE OR REPLACE VIEW serving.v_cend_theme_sentiment_market AS
 WITH calendar AS (
@@ -125,37 +129,35 @@ WITH calendar AS (
            ROW_NUMBER() OVER (ORDER BY trade_date) AS day_idx
     FROM (SELECT DISTINCT trade_date FROM dwd_daily_basic) d
 ),
-base AS (
+limit_up_base AS (
+    -- L214：只保留涨停行再开窗口。streak 只由「涨停日是否连续」决定——非涨停行在
+    -- 旧实现里唯一作用是打断 run（is_up=false → run_id+1），本身不产出 run_len，
+    -- 所以先过滤再把 117083 行降到 ~1900 行，结果集逐行等价。
     SELECT b.instrument_id,
            c.trade_date,
            c.day_idx,
-           (b.limit_status::numeric IN (2, 3)) AS is_up,
-           LAG(c.day_idx) OVER w AS prev_idx,
-           LAG(b.limit_status::numeric IN (2, 3)) OVER w AS prev_up
+           LAG(c.day_idx) OVER w AS prev_idx
     FROM dwd_daily_basic b
     JOIN calendar c ON c.trade_date = b.trade_date
+    WHERE b.limit_status::numeric IN (2, 3)
     WINDOW w AS (PARTITION BY b.instrument_id ORDER BY c.day_idx)
 ),
 runs AS (
     SELECT instrument_id,
            trade_date,
-           is_up,
-           SUM(CASE WHEN is_up AND prev_up AND day_idx = prev_idx + 1
-                    THEN 0 ELSE 1 END)
+           SUM(CASE WHEN day_idx = prev_idx + 1 THEN 0 ELSE 1 END)
                OVER (PARTITION BY instrument_id ORDER BY day_idx
                      ROWS UNBOUNDED PRECEDING) AS run_id
-    FROM base
+    FROM limit_up_base
 ),
 streaks AS (
     SELECT trade_date,
            MAX(run_len) AS max_limit_streak
     FROM (
         SELECT trade_date,
-               is_up,
                COUNT(*) OVER (PARTITION BY instrument_id, run_id) AS run_len
         FROM runs
     ) s
-    WHERE is_up
     GROUP BY trade_date
 ),
 day_limits AS (
