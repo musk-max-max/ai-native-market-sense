@@ -2409,3 +2409,27 @@ Open objectives: ①H3 正式回签 f58 前端快照（A7 已发）②H3 回签�
 - **门禁**：warehouse/tests **258 passed, 2 skipped**（新增 warehouse/tests/test_dc_index.py 8 例：注册 id_field / 键字段 / 入库行数 / RES-03 不误报 / 进质量检查表 / 列与 schema 一致 + 生成 INSERT / 配置含 dc_index / pct_change 护栏生效）；services/ingest **230 passed exit 0**；services/market **180 passed 0 fail**；web/h5 **62 passed 0 fail**。
 - **同步修正的既有断言**：test_research.py 的 `len(ENDPOINT_SCHEMAS) == 16` → 17；test_research_p2.py 的 `set(RESEARCH_ENDPOINTS) - endpoints == {income}` → `{income, dc_index}`（A1 research-ods-smoke 样本根未重新生成，两个新端点不在里面）。
 - **L0 边界**：本轮未签任何 go-live；新增数据集的字段口径**待 H4 复核**（红线：口径变更须 H4 签，签字前按本实现）；tushare 授权 0/3（红线①）仍属 owner。
+\n## L216b — ingest 写出侧白名单漏 dc_index（L0 亲跑，2026-12-14）\n\n- **触发**：L216 的消费方补齐 + 镜像重建 + ECS 部署后，重跑  直接失败：（ECS /tmp/sync-dc.log）。\n- **根因**：**与 L210 的 income 是同一个坑的第二次复发**。写出侧白名单在  的 ，:263 会抛 。L216 只补了**读取侧**（warehouse/ods/loader.py）与配置，漏了**写出侧**。\n- **教训（固化为规则）**：新增一个研究数据集必须同步**四处**白名单，缺一处就是静默/报错失败：\n  1.  的 （写出侧，落盘前校验）\n  2.  的  +  + （读取侧）\n  3.  的 （生产调度来源；CLI 优先读配置，adapters 的 DEFAULT_RESEARCH_DATASETS 列了也不生效）\n  4.  的  /  / \n- **改动**：ods.py 的  加 dc_index；（:38）也加 dc_index（日频，行内含 trade_date， 按 trade_date 分区，不是 per_period）。\n- **回归测试（把四处白名单钉死）**：新增  3 例—— /  / （最后一条同时断言 ods.py、warehouse/ods/loader.py、ingest.yaml 三处都含 dc_index，缺一处即红）。\n- **门禁**：services/ingest **233 passed exit 0**。\n\n## L216c — quality_reasons 的 O(V²) 让 warehouse.load 卡死（L0 亲跑，2026-12-14）\n\n- **触发**：dc_index 数据已成功落 ODS（22828 行 / 21 个 dt 目录），但  打印  之后 **CPU 98.63% 卡 20+ 分钟无任何输出**，dwd_dc_index 仍是 0 行。\n- **根因**： 的 yellow 分支在生成器条件里写 。而  是 **property**（，）——**每次访问都重建整个列表**。于是对每条 violation 求一次该 property = O(V²)。生产 yellow 场景 V 达数万（exemptions RES-03=21074 + warn 数千）→ 上亿次列表扫描。\n- **修法**：循环前物化 ，成员判定改  → O(V)。 是 （checks.py:72-73）故可哈希。\n- **基准（本地，/tmp/bench_quality_reasons.py）**：修后 n=1000/5000/20000/40000 分别 0.001/0.003/0.013/0.029s —— 严格线性。旧实现在 n=40000 是 1.6e9 次列表扫描量级。\n- **定位方法（可复用）**：日志停在两行 print 之间 → 读该区间的调用链。本次即  →  → ，卡在中间说明瓶颈在 build_quality_report 内的 quality_reasons（该函数体本身只是 len() 求和，很轻）。\n- **门禁**：warehouse **258 passed, 2 skipped**（1.23s）。\n- **镜像**：commit c0365c3 → ECS checkout l216c →  = f3e8176d4880（BASE_EXIT=0 / PROD_EXIT=0）。\n- **L0 边界**：未签任何 go-live；tushare 授权 0/3（红线①）仍属 owner。\n
+## L216b — ingest 写出侧白名单漏 dc_index（L0 亲跑，2026-12-14）
+
+- **触发**：L216 的消费方补齐 + 镜像重建 + ECS 部署后，重跑 `sync-research --datasets dc_index` 直接失败：`error: unsupported research endpoint: 'dc_index'`（ECS /tmp/sync-dc.log）。
+- **根因**：**与 L210 的 income 是同一个坑的第二次复发**。写出侧白名单在 `services/ingest/src/market_ingest/ods.py:46` 的 `RESEARCH_ENDPOINTS`，:263 会抛 `OdsFormatError(f"unsupported research endpoint: {endpoint!r}")`。L216 只补了**读取侧**（warehouse/ods/loader.py）与配置，漏了**写出侧**。
+- **教训（固化为规则）**：新增一个研究数据集必须同步**四处**白名单，缺一处就是静默或报错失败：
+  1. `services/ingest/src/market_ingest/ods.py` 的 `RESEARCH_ENDPOINTS`（写出侧，落盘前校验）
+  2. `warehouse/ods/loader.py` 的 `RESEARCH_ENDPOINTS` + `ENDPOINT_SCHEMAS` + `RESEARCH_ROW_SPECS`（读取侧）
+  3. `services/ingest/config/ingest.yaml` 的 `research.datasets`（生产调度来源；CLI 优先读配置，adapters 的 DEFAULT_RESEARCH_DATASETS 列了也不生效）
+  4. `services/ingest/src/market_ingest/adapters/tushare/research.py` 的 `_DATASET_META` / `_DATASET_MODES` / `DEFAULT_RESEARCH_DATASETS`
+- **改动**：ods.py 的 `RESEARCH_ENDPOINTS` 加 dc_index；`_DAILY_RESEARCH_ENDPOINTS`（:38）也加 dc_index（日频，行内含 trade_date，`partition_date_for` 按 trade_date 分区，不是 per_period）。
+- **回归测试（把四处白名单钉死）**：新增 `services/ingest/tests/test_ods.py` 3 例——`test_dc_index_is_in_ingest_ods_whitelist` / `test_dc_index_daily_partition_uses_trade_date` / `test_dc_index_listed_in_warehouse_loader_and_config`（最后一条同时断言 ods.py、warehouse/ods/loader.py、ingest.yaml 三处都含 dc_index，缺一处即红）。
+- **门禁**：services/ingest **233 passed exit 0**。
+
+## L216c — quality_reasons 的 O(V²) 让 warehouse.load 卡死（L0 亲跑，2026-12-14）
+
+- **触发**：dc_index 数据已成功落 ODS（22828 行 / 21 个 dt 目录），但 `warehouse.load` 打印 `quality score=85.0 grade=yellow blocked=False exemptions={'RES-03': 21074}` 之后 **CPU 98.63% 卡 20+ 分钟无任何输出**，dwd_dc_index 仍是 0 行。
+- **根因**：`warehouse/load.py:633 quality_reasons()` 的 yellow 分支在生成器条件里写 `if result.category and violation not in report.blocker_violations`。而 `report.blocker_violations` 是 **property**（`warehouse/quality/checks.py:124-125`，`return [v for r in self.results for v in r.violations if v.severity == "blocker"]`）——**每次访问都重建整个列表**。于是对每条 violation 求一次该 property = O(V²)。生产 yellow 场景 V 达数万（exemptions RES-03=21074 + warn 数千）→ 上亿次列表扫描。
+- **修法**：循环前物化 `blockers = set(report.blocker_violations)`，成员判定改 `violation not in blockers` → O(V)。`Violation` 是 `@dataclass(frozen=True)`（checks.py:72-73）故可哈希。
+- **基准（本地，/tmp/bench_quality_reasons.py）**：修后 n=1000/5000/20000/40000 分别 0.001/0.003/0.013/0.029s —— 严格线性。旧实现在 n=40000 是 1.6e9 次列表扫描量级。
+- **定位方法（可复用）**：日志停在两行 print 之间 → 读该区间的调用链。本次即 `:863 print score` → `:869 write_quality_report(build_quality_report(...))` → `:873 print [report]`，卡在中间说明瓶颈在 build_quality_report 内的 quality_reasons（该函数体本身只是 len() 求和，很轻）。
+- **门禁**：warehouse **258 passed, 2 skipped**（1.23s）。
+- **镜像**：commit c0365c3 → ECS checkout l216c → `market-sense-ingest:latest` = f3e8176d4880（BASE_EXIT=0 / PROD_EXIT=0）。
+- **L0 边界**：未签任何 go-live；tushare 授权 0/3（红线①）仍属 owner。
