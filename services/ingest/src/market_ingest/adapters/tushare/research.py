@@ -1355,6 +1355,76 @@ def dedupe_rows(dataset: str, rows: Sequence[dict[str, Any]]) -> list[dict[str, 
     return out
 
 
+#: per_period 财务端点（VIP 档按报告期全市场一次拉取）：源端同一
+#: (instrument_id, report_end_date) 会返回多行——披露/更正/重述历史，差异体现在
+#: announced_at（源 ann_date）与 revision_flag（源 update_flag）。DWD 主键是
+#: (instrument_id, report_period)（= report_end_date 所在季度），因此这批多行必须在
+#: 适配层边界折叠成一行，否则 warehouse build 判 STRUCT-02 批次内主键重复并拒库
+#: （2026-12-13 生产 load score=71.67 grade=black）。
+#: 折叠语义 = 取最新披露：announced_at 最大者胜；同一天多个版本用 revision_flag
+#: 决胜（"1" 高于 "0"）；仍并列则取源返回顺序靠后者（确定性）。
+#: 该语义与 adapter.py 财务摘要路径的 income_by_end[end_key] = row（同报告期后写覆盖、
+#: 取最新披露）一致，不是新发明的口径。
+PERIOD_DEDUPE_ENDPOINTS: frozenset[str] = frozenset({"fina_indicator", "income"})
+PERIOD_DEDUPE_KEY: tuple[str, ...] = ("instrument_id", "report_end_date")
+#: 参与最新披露排序的修订标记字段（canonical 名，源侧列名不外泄 C01）。
+PERIOD_REVISION_FIELDS: tuple[str, ...] = ("revision_flag",)
+
+
+def _period_revision_rank(row: Mapping[str, Any]) -> tuple[str, tuple[str, ...]]:
+    """最新披露排序键：先 announced_at，再 revision_flag。"""
+    announced = str(row.get("announced_at") or "")
+    revisions = tuple(str(row.get(field) or "") for field in PERIOD_REVISION_FIELDS)
+    return announced, revisions
+
+
+def _period_row_fingerprint(row: Mapping[str, Any]) -> str:
+    return repr(sorted(row.items(), key=lambda item: str(item[0])))
+
+
+def dedupe_period_rows(
+    dataset: str, rows: Sequence[dict[str, Any]]
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """per_period 财务端点按 DWD 主键折叠多版本披露（保序返回 + 审计统计）。
+
+    非 PERIOD_DEDUPE_ENDPOINTS 的数据集原样返回、统计为空字典（不产生噪音）。
+    审计统计随 last_research_meta 进 _meta/research_coverage.json：
+    input_rows / output_rows / dropped_rows / versioned_keys / conflicting_keys。
+    **不静默丢弃**——被折叠的行数与冲突键数都要可审计（C10/C01 精神）。
+    """
+    if dataset not in PERIOD_DEDUPE_ENDPOINTS:
+        return list(rows), {}
+    best: dict[tuple[str, ...], dict[str, Any]] = {}
+    prints: dict[tuple[str, ...], set[str]] = {}
+    order: list[tuple[str, ...]] = []
+    for row in rows:
+        key = tuple(str(row.get(field) or "") for field in PERIOD_DEDUPE_KEY)
+        fingerprint = _period_row_fingerprint(row)
+        if key not in best:
+            best[key] = row
+            prints[key] = {fingerprint}
+            order.append(key)
+            continue
+        prints[key].add(fingerprint)
+        if _period_revision_rank(row) >= _period_revision_rank(best[key]):
+            best[key] = row
+    out = [best[key] for key in order]
+    # versioned_keys：同主键出现多行（不论字段是否相同）；conflicting_keys：多行且字段确实不同。
+    versioned = {key: values for key, values in prints.items() if len(values) > 1}
+    seen_counts: dict[tuple[str, ...], int] = {}
+    for row in rows:
+        k = tuple(str(row.get(field) or "") for field in PERIOD_DEDUPE_KEY)
+        seen_counts[k] = seen_counts.get(k, 0) + 1
+    stats: dict[str, Any] = {
+        "input_rows": len(rows),
+        "output_rows": len(out),
+        "dropped_rows": len(rows) - len(out),
+        "versioned_keys": sum(1 for count in seen_counts.values() if count > 1),
+        "conflicting_keys": len(versioned),
+        "rule": "latest_announced_at_then_revision_flag",
+    }
+    return out, stats
+
 def sort_key(dataset: str, row: Mapping[str, Any]) -> tuple[str, ...]:
     """同一批次内的稳定顺序（按数据集主键，缺省回退全字段）。"""
     spec = RESEARCH_DATASETS.get(dataset)
@@ -1583,6 +1653,8 @@ __all__ = [
     "canonical_fields",
     "sanitize_consistency",
     "dedupe_rows",
+    "dedupe_period_rows",
+    "PERIOD_DEDUPE_ENDPOINTS",
     "LimitRoundingRule",
     "has_historical_members",
     "limit_rounding_rule",

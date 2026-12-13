@@ -595,6 +595,12 @@ class TushareAdapter:
             for canonical in rows:
                 canonical[research.SNAPSHOT_DATE_FIELD] = snapshot_date
             rows = research.dedupe_rows(dataset, rows)
+        period_dedupe: dict[str, Any] = {}
+        if spec.mode == "per_period":
+            # L211：per_period 财务端点源端同一 (instrument_id, report_end_date) 多版本披露
+            # （ann_date/update_flag 不同）→ DWD 主键 (instrument_id, report_period) 冲突，
+            # warehouse build 判 STRUCT-02 拒库。折叠语义=取最新披露，统计进审计元数据。
+            rows, period_dedupe = research.dedupe_period_rows(dataset, rows)
         self.last_research_meta[dataset] = {
             "mode": spec.mode,
             "snapshot_date": (trade_date or self._clock().date()).isoformat()
@@ -608,6 +614,7 @@ class TushareAdapter:
             if dataset == "index_member_all"
             else "full_history",
             "provisional": spec.provisional,
+            **({"period_dedupe": period_dedupe} if period_dedupe else {}),
         }
         rows.sort(key=lambda canonical: research.sort_key(dataset, canonical))
         return rows

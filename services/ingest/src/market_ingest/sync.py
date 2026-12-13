@@ -1354,6 +1354,19 @@ def sync_research(
                             row_count=len(rows),
                             rejected_count=rejected_total,
                         )
+                        # L211：per_period 财务端点的多版本披露折叠统计（审计可查，不静默丢弃）。
+                        meta = getattr(source, "last_research_meta", {}).get(dataset)
+                        if isinstance(meta, Mapping) and meta.get("period_dedupe"):
+                            merged = dict(coverage.get(dataset) or {})
+                            periods = dict(merged.get("period_dedupe_by_period") or {})
+                            periods[period.isoformat()] = dict(meta["period_dedupe"])
+                            merged["period_dedupe_by_period"] = periods
+                            merged["period_dedupe"] = {
+                                key: sum(int(entry.get(key) or 0) for entry in periods.values())
+                                for key in ("input_rows", "output_rows", "dropped_rows", "versioned_keys", "conflicting_keys")
+                            }
+                            merged["mode"] = meta.get("mode", "per_period")
+                            coverage[dataset] = merged
                         days_done += 1
                         storage.set_checkpoint(dataset, _MARKET_SCOPE, period, run_id, clock())
                         checkpoints[dataset] = period.isoformat()

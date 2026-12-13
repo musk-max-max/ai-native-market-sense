@@ -887,6 +887,100 @@ def test_fetch_research_per_period_uses_period_params() -> None:
 
 
 
+def income_row(**overrides: str) -> dict[str, object]:
+    row: dict[str, object] = {
+        "ts_code": "600519.SH",
+        "ann_date": "20240402",
+        "end_date": "20231231",
+        "total_revenue": "1000",
+        "revenue": "900",
+        "oper_cost": "500",
+        "operate_profit": "300",
+        "total_profit": "290",
+        "n_income": "250",
+        "n_income_attr_p": "240",
+        "basic_eps": "1.9",
+        "diluted_eps": "1.9",
+    }
+    row.update(overrides)
+    return row
+
+
+def test_dedupe_period_rows_keeps_latest_announcement() -> None:
+    # L211：同一 (instrument_id, report_end_date) 的多版本披露 → 取 announced_at 最大者。
+    older = research.map_row("income", income_row(ann_date="20240402", n_income="250"))
+    newer = research.map_row("income", income_row(ann_date="20240625", n_income="260"))
+    out, stats = research.dedupe_period_rows("income", [older, newer])
+    assert len(out) == 1
+    assert out[0]["net_profit"] == "260"
+    assert out[0]["announced_at"] == "2024-06-25"
+    assert stats["input_rows"] == 2
+    assert stats["output_rows"] == 1
+    assert stats["dropped_rows"] == 1
+    assert stats["versioned_keys"] == 1
+    assert stats["conflicting_keys"] == 1
+    assert stats["rule"] == "latest_announced_at_then_revision_flag"
+
+
+def test_dedupe_period_rows_revision_flag_breaks_tie_on_same_day() -> None:
+    # 同日多版本（生产实测 001248.SZ 20250930：ann_date 相同，update_flag 1 vs 0）→ revision_flag 决胜。
+    stale = research.map_row("fina_indicator", fina_row(ann_date="20240402", update_flag="0", eps="10.0"))
+    fresh = research.map_row("fina_indicator", fina_row(ann_date="20240402", update_flag="1", eps="11.0"))
+    out, stats = research.dedupe_period_rows("fina_indicator", [fresh, stale])
+    assert len(out) == 1
+    assert out[0]["revision_flag"] == "1"
+    assert out[0]["eps"] == "11.0"
+    assert stats["conflicting_keys"] == 1
+
+
+def test_dedupe_period_rows_identical_versions_count_as_versioned_not_conflicting() -> None:
+    row = research.map_row("income", income_row())
+    out, stats = research.dedupe_period_rows("income", [row, dict(row)])
+    assert len(out) == 1
+    assert stats["versioned_keys"] == 1
+    assert stats["conflicting_keys"] == 0
+
+
+def test_dedupe_period_rows_preserves_first_seen_order_and_ignores_other_datasets() -> None:
+    a = research.map_row("income", income_row(ts_code="600519.SH"))
+    b = research.map_row("income", income_row(ts_code="000001.SZ", end_date="20231231"))
+    out, stats = research.dedupe_period_rows("income", [b, a, dict(b)])
+    assert [row["instrument_id"] for row in out] == ["SZSE:000001", "SSE:600519"]
+    assert stats["versioned_keys"] == 1
+    # 非 per_period 折叠端点：原样返回、统计为空（不产生噪音）。
+    passthrough = [research.map_row("moneyflow", {"ts_code": "600519.SH", "trade_date": "20240102"})]
+    same, empty = research.dedupe_period_rows("moneyflow", passthrough)
+    assert same == passthrough
+    assert empty == {}
+
+
+def test_fetch_research_per_period_folds_multi_version_disclosures() -> None:
+    # 端到端：适配层折叠后 fetch_research 不再返回同主键多行，并把统计放进 last_research_meta。
+    entries = [
+        entry(
+            "fina_indicator_vip",
+            {"period": "20240331", "offset": 0, "limit": 6000},
+            [
+                fina_row(end_date="20240331", ann_date="20240430", eps="11.0", update_flag="0"),
+                fina_row(end_date="20240331", ann_date="20240625", eps="12.0", update_flag="1"),
+                fina_row(end_date="20231231", ann_date="20240402", eps="10.5"),
+            ],
+        )
+    ]
+    adapter, guard, _ = _adapter(entries)
+    rows = adapter.fetch_research("fina_indicator", trade_date=date(2024, 3, 31))
+    keys = [(row["instrument_id"], row["report_end_date"]) for row in rows]
+    assert len(keys) == len(set(keys)) == 2
+    latest = [row for row in rows if row["report_end_date"] == "2024-03-31"][0]
+    assert latest["eps"] == "12.0"
+    assert latest["revision_flag"] == "1"
+    stats = adapter.last_research_meta["fina_indicator"]["period_dedupe"]
+    assert stats["input_rows"] == 3
+    assert stats["output_rows"] == 2
+    assert stats["dropped_rows"] == 1
+    assert guard.run_calls == 1
+
+
 def test_fetch_research_per_board_requires_board_codes() -> None:
     entries = [
         research_entry(

@@ -1,0 +1,47 @@
+m00079–m00083 价格链路消费者定位 + ingest 测试基线
+
+- grep serving_quote_latest：消费者为 services/market/src/adapters/pg-serving-repo.ts:220（SELECT ... FROM serving.serving_quote_latest WHERE instrument_id=$1）；测试 services/market/test/adapters.test.ts:95 断言该 SQL；对抗测试 tests/adversarial/entitlement-bypass/* 直接 psql 该 view（期望 rows=2、SSE:600519）。view 定义在 warehouse/serving/schema.sql:39。docs/metrics/serving-quality-review-2026-11-06.md:21 记录 F1【高】serving_quote_latest.limit_pct 与 H4 签发 M04 口径漂移（修复建议待派单，非 A1 任务）。
+- tests/fixtures/ 下无行情价格 fixture（只有 tushare 录播 scenario p0-stock-page.json）。
+- 既有测试基线实测：cd services/ingest && python3 -m pytest -q → **1 个既有失败 tests/test_research.py::test_research_datasets_registry**（AssertionError: assert {...} == {...}，Extra items in the left set: 'dc_index' 'dc_member'，tests/test_research.py:296），非本次引入；其余通过。
+
+m00085–m00146 施工前代码细读（契约/模式/边界）
+
+**适配器现状 services/ingest/src/market_ingest/adapters/akshare/adapter.py（255 行，已通读）**：
+- 行119-192 _fetch_snapshot()：import akshare 失败→SourceUnavailableError("akshare not installed; pip install akshare", retry_after_s=None)；ak.stock_zh_a_spot_em() 异常→SourceUnavailableError(retry_after_s=60.0)；行139 source_ref = SourceRef(source=SOURCE_NAME, as_of=now)（**bug：缺 fetched_at**）；行142-190 逐行映射，_code_to_instrument_id 失败(ValueError,KeyError)→continue（静默丢行）；行161 volume_shares = volume_lots*100；行164-169 change_pct>=Decimal("9.9")→LIMIT_UP、<=-9.9→LIMIT_DOWN；行172-190 QuoteRecord 构造 ValueError→continue。
+- 行194-206 list_realtime_quotes()：60 秒缓存（_snapshot_cache/_snapshot_at，按 _clock() 判定）；行208-215 get_quote() 从快照线性查找。
+- 行217-229 health()：**重新全量拉取**（违反 ports.py:69 docstring「适配器不得为探测健康而额外消耗配额」）且行221/226 SourceHealth(available=..., detail=...) **缺 checked_at（bug）**；detail 写死 "akshare_eastmoney: N instruments"。
+- 行233-249 其余端口方法 NotImplementedError（消息含 "tushare" 字面量——在 adapters/ 内允许）；行252 create_adapter(options, **kwargs) 只 AkshareAdapter(**kwargs)——**不接受 cli 传入的 guard=/ledger=，load_adapter 会 TypeError**。
+- 类构造行108-117：__init__(*, clock=market_now, sleep=time.sleep)，无 guard、无重试、无限流。
+
+**契约**：
+- services/ingest/src/market_ingest/models.py:121-139 SourceRef(source, as_of, fetched_at) frozen dataclass：source 非空(C03)、as_of/fetched_at 均须 require_market_tz（+08:00，models.py:97-103）；docstring：as_of=数据市场时点、fetched_at=采集时间仅内部审计、**禁止与 as_of 混用(C04)**。
+- models.py:160-181 QuoteRecord(instrument_id, trade_date, last_price, prev_close, change, change_pct, open, high, low, volume, amount, suspended, limit_status, source)，__post_init__ 校验 instrument_id 与 volume>=0。
+- models.py:71-89 market_now() 支持 MARKET_NOW env（ISO 8601 带时区）确定性时钟；models.py:92-94 market_close_at(trade_date)=15:00+08:00。
+- services/ingest/src/market_ingest/ports.py 全文：错误分类 SourceError(retryable=False)/InvalidRequestError/SourceUnavailableError(retryable=True, retry_after_s)/QuotaExhaustedError(retryable=False)/SourceAuthError(retryable=False)/SchemaDriftError(retryable=False)；ports.py:67-73 SourceHealth(available, checked_at, detail="") frozen，docstring「适配器不得为探测健康而额外消耗配额（基于最近一次调用结果）」；ports.py:113-136 MarketDataSource Protocol（get_instrument/list_instruments/get_quote/list_bars/get_fundamental_summary/health）——**Protocol 无 list_realtime_quotes，签名变更须 A0 评审+H2/H4 门禁 ⇒ 不改 Protocol，用 getattr 鸭子类型扩展**；RawPage/RejectedRow/RawSink/RejectSink 定义 ports.py:76-111。
+- services/ingest/src/market_ingest/quota.py 全文：QuotaGuard(policy, ledger, *, clock=market_now, sleep=time.sleep)，acquire(calls=1, *, endpoint=None) 先预算(run_budget_calls→QuotaExhaustedError 立即抛、之前不 sleep)、再日cap(ledger.get_calls)、再限速(min_interval_s=60/effective_calls_per_minute，sleep 补齐)、最后记账（**调用前记账**）；QuotaPolicy(calls_per_minute=500, reserve_ratio=0.2, period_cap_calls, run_budget_calls)，effective=80%；InMemoryCallLedger；period_key(now)=Asia/Shanghai YYYYMMDD。
+- tushare 适配器模式 services/ingest/src/market_ingest/adapters/tushare/adapter.py:697-717 _call：循环 attempt<max_attempts，每次 self._guard.acquire(endpoint=api_name)，SourceError→记 _last_error、不可重试或达上限则 raise、否则 wait=min(max_backoff, backoff*2**(n-1)) 与 retry_after_s 取大后 sleep；成功→_last_error=None。
+- tushare health（tushare/adapter.py:691-693）：SourceHealth(available=self._last_error is None, checked_at=self._clock(), detail=self._last_error or "") —— **零额外调用，akshare 应照此改**。tushare __init__ 行89-119 接 guard/source/page_limit/max_attempts=3/backoff_s=0.5/max_backoff_s=30/clock/sleep，行114 _last_error=None；行143-154 source_channel property（("replay","synthetic_replay")/("official_tushare","pending_official_authorization")/("third_party_mirror","unverified_third_party")），供 cli.py:45 _source_channel_meta 审计标注；行906-960 create_adapter(options, *, transport=None, guard=None, ledger=None, clock, sleep)。
+- services/ingest/src/market_ingest/adapters/__init__.py:28 load_adapter(name="auto", *, options=None, **kwargs) 把 kwargs 透传给 create_adapter(dict(options), **kwargs)；未知名抛 ValueError。
+- services/ingest/src/market_ingest/manifest.py：ManifestEvent.__post_init__ 校验 channel∈CHANNELS、source_channel∈SOURCE_CHANNELS；行166 third_party_mirror source_channel requires channel='tushare'；行174 非 tushare channel 且 status=succeeded 时有额外证据要求；DISPLAY_CHANNELS 概念（L34 display 根只接 csv/official_api）。
+
+**CLI services/ingest/src/market_ingest/cli.py（663 行，已读关键段）**：
+- 头注退出码：0 成功/1 失败需升级/2 配置参数错/3 可续跑中断。
+- 行79-94 _add_common_arguments：--config/--db/--adapter/--replay-fixture/--ods-root/--no-ods/--dry-run/--manifest-root/--operator/--now。
+- 行109-158 build_parser() 子命令 sync-bars/sync-instruments(含 --synthetic 标记)/verify-manifest/sync-fundamentals/sync-research。
+- 行165-169 _adapter_options(config, adapter_name, args)（config.adapters.options + replay_fixture 覆盖）；行305-325 _open_storage_guard_source(config, args) → (storage, guard, source)，内部 load_adapter(name, options=..., guard=guard, ledger=storage)。
+- 行642-659 main()：解析后 os.environ["MARKET_NOW"]=args.now；分发 verify-manifest/sync-instruments|sync-fundamentals/sync-research/sync-bars；**只 except (ValueError, OSError)→return 2**（SourceError 未捕获会裸抛 traceback）。
+- 边界：cli.py 等业务层不得出现源名字面量（"tushare" 仅 CHANNEL_LITERAL_FILES 白名单；akshare 同精神）。
+
+**边界闸 services/ingest/tests/test_boundaries.py 全文**：_scanned_files() = src/market_ingest/**/*.py 排除路径含 "adapters" 的；FORBIDDEN_MARKERS=("ts_code","pre_close","suspend_d","trade_cal",".SH/","api.tushare.pro")；行49 "tushare" 仅 CHANNEL_LITERAL_FILES={manifest.py, instruments.py, instruments_csv.py, instruments_import.py} 放行；test_adapters_are_only_loaded_through_registry 禁 "from .adapters." / "import market_ingest.adapters."（cli.py 只从 adapters 包导入 load_adapter 合法）。
+
+**测试支撑与既有测试模式**：
+- services/ingest/tests/support.py：FIXED_NOW = datetime(2024,1,5,19,30, tzinfo=+08:00)；FakeClock（__call__ 返回 now、sleep 累加并推进 now，slept_s 计数）；bar_row/factor_row/entry 构造器。
+- services/ingest/tests/test_adapter.py（tushare 录播测试）：_guard(clock)=QuotaGuard(QuotaPolicy(calls_per_minute=60000, reserve_ratio=0.0), InMemoryCallLedger(), clock=clock, sleep=clock.sleep)；断言模式 first.source.as_of == market_close_at(...)、first.source.as_of != first.source.fetched_at、guard.run_calls == 1；行143-148 test_health_reflects_last_call_without_extra_quota：health() 前后 guard.run_calls 不变。
+- 既有测试文件：test_quota/test_storage/test_sync/test_sync_ods/test_transport/test_market/test_adapter/test_boundaries/test_master/test_instruments_import/test_fixture_audit/test_mapper/test_source_boundary_gate/test_ods/test_research + support.py。
+
+**环境/git**：
+- git status：services/ingest/src/market_ingest/adapters/__init__.py 与 adapters/tushare/research.py 已是 M（他人/前序改动）；akshare 目录 untracked；根 gitstatus 有大量他人改动，只动自己域。
+- services/ingest/ 下有 docs/（c-end-h5-requirements-and-ui-draft.md、tushare-data-landing-plan.md）、var/（akvenv、audit-demo、demo.db、ingest.db、ods-*、research-ods-*）、Dockerfile、samples、tools、config、.env、pyproject.toml；**无 var/.gitignore**。
+- services/ingest/pyproject.toml：核心依赖仅 PyYAML；optional dev=[pytest>=7.4, mypy>=1.8]；pytest testpaths=["tests"] pythonpath=["src"] addopts="-q"；mypy python_version=3.12 files=["src"] check_untyped_defs+disallow_untyped_defs+warn_unused_ignores+warn_redundant_casts+no_implicit_optional；yaml override ignore_missing_imports。
+- services/ingest/src/market_ingest/ 有 __main__.py（可 python -m market_ingest）；mypy 在 /opt/anaconda3/bin/mypy；akvenv/bin 有 python3/pip。
+- akvenv 已装 akshare 1.20.35（--system-site-packages 复用系统 pandas/bs4/lxml/requests）。
