@@ -2382,3 +2382,17 @@ Open objectives: ①H3 正式回签 f58 前端快照（A7 已发）②H3 回签�
 - **门禁**：warehouse/tests **240 passed, 2 skipped**；services/market **178 passed, 0 fail**。
 - **web 镜像**：ECS /tmp/webbuild.log 出现 BUILD_EXIT=0（node:22-alpine 层 56MB 耗时 ~600s），镜像 market-sense-e2e-web:l212 已构建完成，待替换容器。
 - **L0 边界**：本轮未签任何 go-live；tushare 授权 0/3（红线①）仍属 owner。
+
+## L215 涨跌停市场级汇总下推到 serving + margin 覆盖守卫（L0，2026-12-14）
+
+- **触发**：真浏览器（Chrome headless + CDP）抓 /review/limits 实文本，发现「最高连板 —」「连板分布 当前无可统计的涨跌停样本」「已排除数量 0 家」——三项恒空。同时 money-sentiment 的融资余额在 2026-12-11 显示 1.15 万亿，比 12-10 的 2.21 万亿凭空少 1054 亿。
+- **缺口 1 根因**：`web/h5/src/data/limitLadderAggregate.ts` 里 `maxStreakDays: null / streakBuckets: [] / stExcludedCount: 0` 是**硬编码**。文件头注释写明原因：连板需要跨日 join（前端聚合器不支持）、ST 排除需要 name LIKE '%ST%'（视图未提供标记）。而 BRD MKT-04 / docs/design/c-end-h5-v2.md:76 明确要求「ST / *ST 排除必须显式标注 stExcludedCount，不静默过滤」。
+- **缺口 2 根因**：`dwd_margin` 在 2026-12-11 只有 SSE 一行（CHECK 允许 SSE/SZSE/BSE），而视图 `SUM(financing_balance) GROUP BY trade_date` 无覆盖校验 → 用 1/3 个交易所的合计冒充全市场。已确认在**源端**：ODS 原始文件 `/data/ods/internal/margin/dt=2026-12-11/ing-20261213T154737-f1fc35e6-margin-20261211.json` 本身就只有 1 行，不是 load 丢数据。
+- **改法 1（口径下推，不把个股行喂前端）**：新增 `serving.v_cend_limit_ladder_market` 单行视图，CTE 链沿用 L214 的「先过滤后开窗」：market_day → calendar(day_idx) → limit_up_base(WHERE limit_status::numeric IN (2,3) 后再 LAG) → runs(island SUM) → streak(COUNT OVER PARTITION BY instrument_id, run_id) → today(limit_code + is_st) → buckets(jsonb_agg)。输出 up_count/down_count **均为排除 ST 后**家数，另给 st_excluded_count（显式披露，非静默过滤）、max_streak_days、streak_buckets、as_of（数据时点）、staleness_ms。实测 **84.8ms**。
+- **改法 2（跨页口径统一）**：`v_cend_market_overview` 的 quote.limit_up_count / limit_down_count 同步排除 ST 并新增 quote.limit_st_excluded_count。理由：首页显示 61 家、涨跌停页显示 57 家会被用户当 bug；两页必须同口径。
+- **改法 3（覆盖守卫，同 H4「NULL=未知不表态」）**：`flow.margin_financing_balance` 与 `c-end-themes.sql` 的 day_margin 都改为 `CASE WHEN COUNT(DISTINCT exchange) < 3 THEN NULL ELSE SUM(financing_balance) END`。前端 money() 对 null 渲染「—」，比给出失真数字更诚实。
+- **接口**：新增 `GET /v1/c-end/limits/summary` → `{ summary, as_of }`；as_of 取**数据时点**（此前 /c-end/limits 返回的是服务器当前时间，是另一个隐性问题）。无数据 200 + `summary: null`。个股行端点 /v1/c-end/limits 保留给内部评测，C 端页面不再读取（测试里断言 `limitCalls === 0` 守住这条边界）。
+- **前端**：`limitLadderAggregate.ts` 整体重写为 `ladderFromSummary()` 直映射，caliber 版本 bump 到 **c-end-limits-v2.provisional**（口径变了就必须换版本号）。fail-closed：summary 为 null / as_of 空 / 任一核心计数为 null → 返回 null → 页面转 empty，不用 0 冒充。
+- **门禁**：warehouse/tests **245 passed, 2 skipped**（新增 5 例：视图存在且单行/ST 显式排除/先过滤后开窗/概览同口径/margin 三所覆盖）；services/market **180 passed 0 fail**（新增 2 例）；web/h5 **57 passed 0 fail** + tsc 0 + testids 105 + compliance 10 + copy-snapshot OK；market tsc 0。
+- **部署**：`c-end-themes.sql` 不在任何 apply 脚本里（`infra/ops/ecs-deploy-c-end.sh:15-16` 只 apply serving/schema.sql + c-end-metrics.sql），因此必须手动 scp + psql；已在生产 PG 应用并用 `pg_get_viewdef` 复验（不是只看 RC=0）。
+- **L0 边界**：本轮未签任何 go-live；ST 排除与 margin 口径变更**待 H4 复核**（红线：口径变更须 H4 签，签字前按本实现）；tushare 授权 0/3（红线①）仍属 owner。
