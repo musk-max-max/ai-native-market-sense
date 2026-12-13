@@ -85,3 +85,32 @@ def test_aggregate_metrics_are_not_marked_direct() -> None:
         body = branch[: branch.rfind("'" + marks[-1] + "'")]
         if re.search(r"\b(SUM|AVG|COUNT|percentile_cont)\(", body):
             assert marks[-1] == "派生", f"{keys[0]} 含聚合函数却标了 '直取'"
+
+
+# ---------------------------------------------------------------------------
+# L215d（2026-12-14）空源守卫：源表 0 行时 count(*) 的 0 不得冒充结论。
+#
+# 生产实测（2026-12-14）：dwd_dc_index / dwd_research_fund_nav 均为 0 行，
+# 概览页却显示「上涨板块 0 家」「下跌板块 0 家」「基金 0 只」——读数上像结论
+# （全市场板块都在跌 / 没有基金），实际是「没有这块数据」。同 margin 覆盖守卫口径：
+# 未知 → NULL（H4：NULL=未知不表态）。
+# ---------------------------------------------------------------------------
+
+EMPTY_GUARDED: tuple[tuple[str, str], ...] = (
+    ("sector.board_up_count", "dwd_dc_index"),
+    ("sector.board_down_count", "dwd_dc_index"),
+    ("research.fund_nav_count", "dwd_research_fund_nav"),
+)
+
+
+def test_empty_source_metrics_yield_null_not_zero() -> None:
+    branches = {}
+    for branch in _overview_sql().split("UNION ALL"):
+        keys = re.findall(r"'([a-z_]+.[a-z_]+)'", branch)
+        if keys:
+            branches[keys[0]] = branch
+    for metric_key, table in EMPTY_GUARDED:
+        branch = branches[metric_key]
+        assert f"NOT EXISTS (SELECT 1 FROM {table}) THEN NULL" in branch, (
+            f"{metric_key} 缺空源守卫：{table} 无数据时必须给 NULL，不能给 count=0"
+        )

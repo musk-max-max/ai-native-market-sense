@@ -254,12 +254,21 @@ SELECT 'fundamental.total_mv_sum',
        (SELECT SUM(total_market_value) FROM dwd_daily_basic WHERE trade_date = (SELECT MAX(trade_date) FROM dwd_daily_basic))::text,
        '元', 'daily_basic', '派生'
 UNION ALL
+-- L215d（2026-12-14）空源守卫：dwd_dc_index 无数据时不能把 count(*) 的 0 当结论。
+-- 「上涨板块 0 家」与「没有板块数据」在读数上是相反的含义（前者说全跌，后者说不表态），
+-- 与 margin 覆盖守卫同一条口径（H4：NULL=未知不表态）。
 SELECT 'sector.board_up_count',
-       (SELECT count(*) FROM dwd_dc_index WHERE trade_date = (SELECT MAX(trade_date) FROM dwd_dc_index) AND pct_change > 0)::text,
+       (SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM dwd_dc_index) THEN NULL
+                    ELSE count(*) FILTER (WHERE pct_change > 0) END
+          FROM dwd_dc_index
+         WHERE trade_date = (SELECT MAX(trade_date) FROM dwd_dc_index))::text,
        '家', 'dc_index', '派生'
 UNION ALL
 SELECT 'sector.board_down_count',
-       (SELECT count(*) FROM dwd_dc_index WHERE trade_date = (SELECT MAX(trade_date) FROM dwd_dc_index) AND pct_change < 0)::text,
+       (SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM dwd_dc_index) THEN NULL
+                    ELSE count(*) FILTER (WHERE pct_change < 0) END
+          FROM dwd_dc_index
+         WHERE trade_date = (SELECT MAX(trade_date) FROM dwd_dc_index))::text,
        '家', 'dc_index', '派生'
 UNION ALL
 SELECT 'sector.board_turnover_avg',
@@ -279,7 +288,10 @@ SELECT 'index.chinext_pct_change',
        '%', 'index_daily', '直取'
 UNION ALL
 SELECT 'research.fund_nav_count',
-       (SELECT count(DISTINCT fund_code) FROM dwd_research_fund_nav)::text,
+       -- L215d：空表 → NULL（「0 只基金」是结论，「没有基金数据」是未知，两者不能混）。
+       (SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM dwd_research_fund_nav) THEN NULL
+                    ELSE count(DISTINCT fund_code) END
+          FROM dwd_research_fund_nav)::text,
        '只', 'fund_nav', '派生'
 UNION ALL
 SELECT 'research.fut_settle_latest',
