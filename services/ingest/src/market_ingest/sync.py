@@ -1660,6 +1660,20 @@ def sync_research(
     )
 
 
+def _read_previous_period_dedupe(target: Path) -> dict[str, dict[str, Any]]:
+    """读上一次 research_coverage.json 的顶层 period_dedupe（不存在/损坏则空）。
+
+    每步 sync 都是独立进程，本函数保证后跑的步骤不会抹掉先跑的折叠审计。
+    """
+    try:
+        payload = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    previous = payload.get("period_dedupe") if isinstance(payload, dict) else None
+    if not isinstance(previous, dict):
+        return {}
+    return {str(name): dict(meta) for name, meta in previous.items() if isinstance(meta, dict)}
+
 def _write_research_coverage(
     root: Path,
     run_id: str,
@@ -1696,10 +1710,14 @@ def _write_research_coverage(
         "endpoint_host": endpoint_host,
         "datasets": datasets,
     }
-    if period_dedupe:
-        # L211：per_period 财务端点多版本披露折叠审计（取最新披露口径）。与 datasets
-        # 分开存放——A2 loader 的 datasets.*.coverage/snapshot_date 契约只覆盖快照数据集。
-        payload["period_dedupe"] = {name: dict(meta) for name, meta in period_dedupe.items()}
+    # L211：per_period 财务端点多版本披露折叠审计（取最新披露口径）。与 datasets
+    # 分开存放——A2 loader 的 datasets.*.coverage/snapshot_date 契约只覆盖快照数据集。
+    # production-sync.sh 每步是独立进程，后跑的快照步骤不得抹掉先跑的折叠审计。
+    previous_dedupe = _read_previous_period_dedupe(directory / "research_coverage.json")
+    if period_dedupe or previous_dedupe:
+        merged_dedupe = dict(previous_dedupe)
+        merged_dedupe.update({name: dict(meta) for name, meta in (period_dedupe or {}).items()})
+        payload["period_dedupe"] = merged_dedupe
     target = directory / "research_coverage.json"
     tmp = target.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True), encoding="utf-8")

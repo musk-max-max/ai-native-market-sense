@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import date
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 
@@ -1205,6 +1205,47 @@ def test_sync_research_per_period_dedupe_goes_to_top_level_not_datasets(
     assert stats["period_dedupe"]["dropped_rows"] == 1
     assert stats["period_dedupe"]["conflicting_keys"] == 1
     assert stats["period_dedupe_by_period"]["2024-03-31"]["versioned_keys"] == 1
+
+def test_write_research_coverage_preserves_previous_period_dedupe(tmp_path: Path) -> None:
+    """L211 回归：后跑的 sync 步骤不得抹掉先跑步骤写下的折叠审计。
+
+    production-sync.sh 每步是独立进程（step3 快照 / step3c 财报），后跑步骤的
+    research_coverage.json 覆盖写会把前一步的 period_dedupe 清空 → 审计断链。
+    """
+    from market_ingest.sync import _write_research_coverage
+
+    root = tmp_path / "ods"
+    now = datetime(2026, 12, 13, 20, 30, tzinfo=timezone.utc)
+    _write_research_coverage(
+        root,
+        "run-1",
+        {},
+        now,
+        period_dedupe={"fina_indicator": {"mode": "per_period", "period_dedupe": {"input_rows": 2}}},
+    )
+    # 第二步：只写快照数据集，不传 period_dedupe。
+    _write_research_coverage(
+        root,
+        "run-2",
+        {"index_member_all": {"mode": "snapshot", "coverage": "current_snapshot_only", "snapshot_date": "2026-12-13"}},
+        now,
+    )
+    payload = json.loads((root / "_meta" / "research_coverage.json").read_text("utf-8"))
+    assert payload["run_id"] == "run-2"
+    assert "index_member_all" in payload["datasets"]
+    assert payload["period_dedupe"]["fina_indicator"]["period_dedupe"]["input_rows"] == 2
+    # 第三步：再写一份新的折叠统计，旧数据集保留、新数据集合并进来。
+    _write_research_coverage(
+        root,
+        "run-3",
+        {},
+        now,
+        period_dedupe={"income": {"mode": "per_period"}},
+    )
+    payload = json.loads((root / "_meta" / "research_coverage.json").read_text("utf-8"))
+    assert set(payload["period_dedupe"]) == {"fina_indicator", "income"}
+    # datasets 不跨运行残留（只反映本次运行），避免下游误读旧快照日期。
+    assert payload["datasets"] == {}
 
 def test_period_dates_and_estimate_use_quarter_ends() -> None:
     # L208 方案甲：per_period 的迭代集合=窗口内季末日；750 天量级窗口 ≈ 8 个报告期。
