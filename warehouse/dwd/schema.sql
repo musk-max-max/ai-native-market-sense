@@ -837,3 +837,25 @@ CREATE TABLE IF NOT EXISTS dwd_research_fx_daily (
     source text NOT NULL, as_of timestamptz NOT NULL, batch_id text NOT NULL,
     ingested_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (fx_code, trade_date)
 );
+
+-- --------------------------------------------------------------------------
+-- 性能索引（L212，2026-12-14）
+-- 根因：本文件原先零二级索引，每表只有 *_pkey。C 端 serving 视图大量使用
+--       `MAX(trade_date)` 与 `DISTINCT ON (instrument_id) ORDER BY trade_date DESC`，
+--       无 (trade_date) 索引时全表扫 dwd_stock_bar_daily / dwd_daily_basic 的 11.7 万行，
+--       生产实测触发 services/market/src/plugin.ts 的 query_timeout=1000ms
+--       → `Error: Query read timeout`（/v1/c-end/overview、/limits、/themes/money-sentiment 500）。
+-- 实测收益（statement_timeout=1000 下）：v_cend_market_overview 40142ms→40.142ms、
+--       v_cend_limit_ladder 3560ms→692.122ms、v_cend_theme_sentiment_market 14.1s→782.871ms。
+-- 幂等：全部 CREATE INDEX IF NOT EXISTS；新增消费 trade_date 的视图时必须同步加索引
+--       （warehouse/tests/test_dwd_indexes.py 交叉校验视图引用的表集合）。
+-- --------------------------------------------------------------------------
+CREATE INDEX IF NOT EXISTS idx_dwd_stock_bar_daily_trade_date ON dwd_stock_bar_daily (trade_date);
+CREATE INDEX IF NOT EXISTS idx_dwd_daily_basic_trade_date ON dwd_daily_basic (trade_date);
+CREATE INDEX IF NOT EXISTS idx_dwd_moneyflow_trade_date ON dwd_moneyflow (trade_date);
+CREATE INDEX IF NOT EXISTS idx_dwd_margin_trade_date ON dwd_margin (trade_date);
+CREATE INDEX IF NOT EXISTS idx_dwd_top_list_trade_date ON dwd_top_list (trade_date);
+CREATE INDEX IF NOT EXISTS idx_dwd_hk_hold_trade_date ON dwd_hk_hold (trade_date);
+CREATE INDEX IF NOT EXISTS idx_dwd_dc_index_trade_date ON dwd_dc_index (trade_date);
+CREATE INDEX IF NOT EXISTS idx_dwd_stk_limit_trade_date ON dwd_stk_limit (trade_date);
+CREATE INDEX IF NOT EXISTS idx_dwd_index_member_all_inst ON dwd_index_member_all (instrument_id, snapshot_date DESC);

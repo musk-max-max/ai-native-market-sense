@@ -12,6 +12,7 @@ import { Card, Grid, List } from 'antd-mobile';
 import { cEndMetricsGateway, type StockMetrics } from '../data/cEndMetricsGateway';
 import { ThemeTabStrip } from '../components/ThemeTabStrip';
 import { copy, MISSING } from '../lib/copy';
+import { limitStatusKey } from '../lib/limitStatus';
 
 interface MetricRow {
   key: string;
@@ -205,8 +206,11 @@ export function StockMetricsPage({ instrumentId }: { instrumentId: string }) {
               <List.Item data-testid="meta-quote-trade-date">
                 {data.quote_trade_date ?? MISSING}
               </List.Item>
-              <List.Item data-testid="meta-limit-status">
-                {data.limit_status ?? MISSING}
+              <List.Item
+                data-testid="meta-limit-status"
+                prefix={copy.metrics.rowLimitStatus}
+              >
+                {copy.metrics.limitStatus[limitStatusKey(data.limit_status)]}
               </List.Item>
           </List>
         </Card>

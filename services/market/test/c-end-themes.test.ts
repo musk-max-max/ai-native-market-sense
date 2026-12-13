@@ -537,9 +537,12 @@ describe('c-end theme routes (M1a)', () => {
     const stockSeg = code.split('v_cend_theme_sentiment_stock AS')[1]?.split(';')[0] ?? '';
     assert.ok(stockSeg.length > 0, '个股视图段可解析');
     assert.ok(!/limit_status|dwd_stk_limit/i.test(stockSeg), '个股视图段禁涨跌停源');
-    // 市场级四件套按 L202b/L203 映射：limit_status::numeric IN (1,5)/(2,6)
-    assert.ok(/limit_status::numeric IN \(1, 5\)/.test(code), '涨停映射 IN (1,5)');
-    assert.ok(/limit_status::numeric IN \(2, 6\)/.test(code), '跌停映射 IN (2,6)');
+    // 市场级四件套按 L212 更正口径（tushare 官方语义）：涨停=2/3，跌停=5/6
+    assert.ok(/limit_status::numeric IN \(2, 3\)/.test(code), '涨停映射 IN (2,3)');
+    assert.ok(/limit_status::numeric IN \(5, 6\)/.test(code), '跌停映射 IN (5,6)');
+    // L202b/L203 的臆造映射（1,5=涨停 / 2,6=跌停）不得回归
+    assert.ok(!/limit_status::numeric IN \(1, 5\)/.test(code), 'L202b 旧口径 IN (1,5) 回归');
+    assert.ok(!/limit_status::numeric IN \(2, 6\)/.test(code), 'L202b 旧口径 IN (2,6) 回归');
     // 连板底座 = dwd_daily_basic.limit_status 岛屿技法（交易日相邻），非 dwd_stk_limit
     assert.ok(/FROM dwd_daily_basic/i.test(code.split('v_cend_theme_sentiment_market AS')[1]?.split(';')[0] ?? ''), '市场级连板底座 dwd_daily_basic');
   });

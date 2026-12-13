@@ -29,7 +29,7 @@
 | 3 | 成交量 | `dwd_stock_bar_daily.volume` | 股 | daily | 全市场快照 | 直取 |
 | 4 | 成交额 | `dwd_stock_bar_daily.amount` | 元 | daily | 全市场快照 | 直取 |
 | 5 | 换手率 | `dwd_daily_basic.turnover_rate_pct` | % | daily_basic | 全市场快照 | 直取 |
-| 6 | 涨跌停家数 | `count(dwd_stk_limit WHERE limit_status IN ('U','D'))` | 家 | stk_limit | 全市场快照 | 派生 |
+| 6 | 涨跌停家数 | `count(dwd_daily_basic WHERE limit_status::numeric IN (2,3))` + `IN (5,6)`（口径见 §4.2 注） | 家 | daily_basic | 全市场快照 | 派生 |
 | 7 | 实时最新价 | `dwd_realtime_quote.last` | 元 | realtime_quote（F1 residual） | 内部快照 | 直取 |
 
 ### 2.2 资金流向 tab（flow）
@@ -196,7 +196,20 @@
 | 7 | 涨停主力净流入 | `sum(net_inflow_amount WHERE limit_status='U')` | 元 | moneyflow | 派生 |
 | 8 | 涨停封单比 | `amount / total_market_value WHERE limit_status='U'` | % | daily / daily_basic | 派生 |
 | 9 | 涨停板块分布 | `group_by(dwd_index_member_all.l1_name)` | 家 | index_member_all | 派生 |
-| 10 | 连板数（涨停梯队） | `count consecutive limit_status='U' days` | 天 | stk_limit | 派生 |
+| 10 | 连板数（涨停梯队） | `count consecutive limit_status IN (2,3) days`（交易日相邻 island 技法） | 天 | daily_basic | 派生 |
+
+> **注（L212，2026-12-14 口径更正）**：本表第 1–10 行的 `limit_status='U'/'D'` 是**视图层语义值**，
+> 由 `warehouse/serving/c-end-metrics.sql` 的 `v_cend_limit_ladder` 从 DWD 原始编码派生，
+> **不是** `dwd_stk_limit` 的列（该表只有 `previous_close/up_limit/down_limit/limit_pct`，无 `limit_status`）。
+> DWD 原始编码在 `dwd_daily_basic.limit_status`（text 列，值形如 `"1.0"`），语义按 tushare 官方文档
+> https://tushare.pro/document/2?doc_id=32 ：
+> `0-平盘，1-上涨(不含涨停)，2-涨停(不含一字涨停)，3-一字涨停，4-下跌(不含跌停)，5-跌停(不含一字跌停)，6-一字跌停`。
+> **涨停 = 2 或 3，跌停 = 5 或 6**；0/1/4 均非涨跌停。
+> 生产 PG 21 个交易日 117087 行交叉验证：2.0/3.0 全部 `close = up_limit`（3.0 为一字板 `low=up_limit`），
+> 5.0/6.0 全部 `close = down_limit`（6.0 为 `high=down_limit`），0/1/4 无一例落在限价上。
+> 旧口径（L202b/L203 的「1/5=涨停、2/6=跌停」）是臆造语义，已作废（decisions.md L212）。
+> 「触及未封」不可读 `limit_status`（实测 high=up_limit 且 close<up_limit 的行分布在 1.0/4.0/5.0），
+> 必须由价格比较派生：`high = up_limit AND close < up_limit`。
 
 ---
 

@@ -531,6 +531,18 @@ export const copy = {
     rowClose5d: '5 日涨跌',
     rowClose20d: '20 日涨跌',
     rowClose60d: '60 日涨跌',
+    rowLimitStatus: '涨跌状态',
+    /** L212：dwd_daily_basic.limit_status 是 tushare 数字编码（text 列，值形如 "1.0"），须映射后展示。 */
+    limitStatus: {
+      flat: '平盘',
+      up: '上涨',
+      limitUp: '涨停',
+      limitUpOneWord: '一字涨停',
+      down: '下跌',
+      limitDown: '跌停',
+      limitDownOneWord: '一字跌停',
+      unknown: '未知',
+    } as Readonly<Record<string, string>>,
   },
 
   /** 冷数据降级 UX（需求 §4.3；键名 Q3-copy 裁定 copy.cold.*，文案 PM §4.4 定稿）。 */

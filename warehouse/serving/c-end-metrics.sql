@@ -184,11 +184,11 @@ SELECT 'quote.last_close_avg'::text AS metric_key,
        '直取'::text AS derivation
 UNION ALL
 SELECT 'quote.limit_up_count',
-       (SELECT count(*) FROM dwd_daily_basic WHERE trade_date = (SELECT MAX(trade_date) FROM dwd_daily_basic) AND limit_status::numeric IN (1, 5))::text,
+       (SELECT count(*) FROM dwd_daily_basic WHERE trade_date = (SELECT MAX(trade_date) FROM dwd_daily_basic) AND limit_status::numeric IN (2, 3))::text,
        '家', 'daily_basic', '派生'
 UNION ALL
 SELECT 'quote.limit_down_count',
-       (SELECT count(*) FROM dwd_daily_basic WHERE trade_date = (SELECT MAX(trade_date) FROM dwd_daily_basic) AND limit_status::numeric IN (2, 6))::text,
+       (SELECT count(*) FROM dwd_daily_basic WHERE trade_date = (SELECT MAX(trade_date) FROM dwd_daily_basic) AND limit_status::numeric IN (5, 6))::text,
        '家', 'daily_basic', '派生'
 UNION ALL
 SELECT 'flow.net_inflow_total',
@@ -274,16 +274,20 @@ today_basic AS (
     SELECT DISTINCT ON (instrument_id)
            instrument_id, trade_date, close, turnover_rate_pct, pe_ttm,
            total_market_value, 
-           -- L202：tushare daily_basic limit_status 数字编码映射为 U/D/Z 语义
-           -- 0=无状态 1=涨停(U) 2=跌停(D) 3=触及未封(Z) 4=正常 5=ST涨停 6=ST跌停
-           -- 列是 text 但值形如 "1.0"（浮点字符串），必须走 numeric 再比
+           -- L212（2026-12-14）更正：limit_status 语义按 tushare 官方文档
+           -- https://tushare.pro/document/2?doc_id=32
+           --   0-平盘，1-上涨(不含涨停)，2-涨停(不含一字涨停)，3-一字涨停，
+           --   4-下跌(不含跌停)，5-跌停(不含一字跌停)，6-一字跌停
+           -- L202 旧注释「1=涨停 2=跌停 3=触及未封 4=正常 5=ST涨停 6=ST跌停」是臆造语义，已作废。
+           -- 生产 PG 21 个交易日 117087 行交叉验证（join dwd_stk_limit + dwd_stock_bar_daily）：
+           --   2.0/3.0 全部 close = up_limit（涨停，其中 3.0 为一字板 low=up_limit）；
+           --   5.0/6.0 全部 close = down_limit（跌停，其中 6.0 为一字板 high=down_limit）；
+           --   0/1/4 无一例 close 落在限价上 → 非涨跌停，不入梯队。
+           -- 列是 text 但值形如 "1.0"（浮点字符串），必须走 numeric 再比。
            CASE
                WHEN limit_status IS NULL THEN NULL
-               WHEN limit_status::numeric = 1 THEN 'U'
-               WHEN limit_status::numeric = 2 THEN 'D'
-               WHEN limit_status::numeric = 3 THEN 'Z'
-               WHEN limit_status::numeric = 5 THEN 'U'  -- ST涨停归 U
-               WHEN limit_status::numeric = 6 THEN 'D'  -- ST跌停归 D
+               WHEN limit_status::numeric IN (2, 3) THEN 'U'
+               WHEN limit_status::numeric IN (5, 6) THEN 'D'
                ELSE NULL
            END AS limit_status,
            as_of

@@ -110,7 +110,9 @@ COMMENT ON VIEW serving.v_cend_theme_valuation_price IS
 -- T3 money-sentiment（市场级）：情绪四件套 + 资金面（日粒度，近 30 日窗口在消费方）
 -- 每行 = 一个交易日；最终输出只按 trade_date 聚合、无个股行（H3 m02407 红线：
 -- 市场级汇总计数，禁个股梯队明细）。
--- 四件套底座 = dwd_daily_basic.limit_status（L202b/L203 口径：1/5=涨停、2/6=跌停），
+-- 四件套底座 = dwd_daily_basic.limit_status（L212 更正口径：2/3=涨停[含一字]、5/6=跌停[含一字]；
+-- 语义按 tushare 官方文档 https://tushare.pro/document/2?doc_id=32：0-平盘 1-上涨 2-涨停 3-一字涨停
+-- 4-下跌 5-跌停 6-一字跌停。L202b/L203 的「1/5=涨停、2/6=跌停」是臆造语义，已作废），
 -- 最高连板数 = 窗口函数按交易日相邻算 streak：全局交易日历 day_idx 相邻（+1）且
 -- limit-up 连续才延续 run，停牌/断档即新开 run（island 技法：SUM(new_run) 累积分组）。
 -- 涨跌家数 = dwd_stock_bar_daily close vs prev_close（prev_close NULL 首日不计入）；
@@ -127,9 +129,9 @@ base AS (
     SELECT b.instrument_id,
            c.trade_date,
            c.day_idx,
-           (b.limit_status::numeric IN (1, 5)) AS is_up,
+           (b.limit_status::numeric IN (2, 3)) AS is_up,
            LAG(c.day_idx) OVER w AS prev_idx,
-           LAG(b.limit_status::numeric IN (1, 5)) OVER w AS prev_up
+           LAG(b.limit_status::numeric IN (2, 3)) OVER w AS prev_up
     FROM dwd_daily_basic b
     JOIN calendar c ON c.trade_date = b.trade_date
     WINDOW w AS (PARTITION BY b.instrument_id ORDER BY c.day_idx)
@@ -158,8 +160,8 @@ streaks AS (
 ),
 day_limits AS (
     SELECT trade_date,
-           COUNT(*) FILTER (WHERE limit_status::numeric IN (1, 5)) AS limit_up_count,
-           COUNT(*) FILTER (WHERE limit_status::numeric IN (2, 6)) AS limit_down_count
+           COUNT(*) FILTER (WHERE limit_status::numeric IN (2, 3)) AS limit_up_count,
+           COUNT(*) FILTER (WHERE limit_status::numeric IN (5, 6)) AS limit_down_count
     FROM dwd_daily_basic
     GROUP BY trade_date
 ),
@@ -200,7 +202,7 @@ LEFT JOIN day_flow f USING (trade_date)
 LEFT JOIN day_margin m USING (trade_date);
 
 COMMENT ON VIEW serving.v_cend_theme_sentiment_market IS
-  'P1a T3 市场级资金与情绪日序列（涨停/跌停家数+涨跌家数比+最高连板数[limit_status streak 按交易日相邻]+全市场净流入+两融融资余额；只市场级汇总，H3 m02407）';
+  'P1a T3 市场级资金与情绪日序列（涨停/跌停家数+涨跌家数比+最高连板数[limit_status streak 按交易日相邻]+全市场净流入+两融融资余额；只市场级汇总，H3 m02407；limit_status 口径 L212：2/3=涨停 5/6=跌停）';
 
 -- ============================================================
 -- T3 money-sentiment（个股级，近 30 日窗口在消费方）

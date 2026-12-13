@@ -2334,3 +2334,26 @@ Open objectives: ①H3 正式回签 f58 前端快照（A7 已发）②H3 回签�
 - **门禁**：`python3 -m pytest warehouse/tests tests/data -q` → **388 passed, 2 skipped**（exit 0）。
 - **待办**：**待 H4 复核**（口径变更须 H4 签，签字前按本实现）；ECS 部署 + 重跑 `warehouse.load` 至 EXIT 0 → dwd 行数校验 → v_cend_* 真数据 → API /v1/c-end/*。
 - **L0 边界**：本轮只改规则判定与文档口径，未签任何 go-live；tushare 授权 0/3（红线①）仍属 owner。
+
+## L212 tushare limit_status 语义更正 + dwd 二级索引固化（L0，2026-12-14）
+
+- **触发**：ECS 生产 `warehouse.load` 已 EXIT 0 落库（dwd_stock_bar_daily 117083 / dwd_daily_basic 117083 / dwd_stk_limit 118808 / dwd_fina_indicator 48925 / dwd_research_income 47956 等 12 表），C 端 7 个端点经修索引后全部 200。但 v_cend_limit_ladder 的涨跌停判定与真实价格不符，且性能修复只存在于生产 PG、未落仓库。
+- **limit_status 语义更正（推翻 L202/L202b/L203 口径）**：官方文档 https://tushare.pro/document/2?doc_id=32 明确 daily_basic.limit_status = `0-平盘，1-上涨(不含涨停)，2-涨停(不含一字涨停)，3-一字涨停，4-下跌(不含跌停)，5-跌停(不含一字跌停)，6-一字跌停`。L202 注释写的「0=无状态 1=涨停 2=跌停 3=触及未封 4=正常 5=ST涨停 6=ST跌停」是**臆造的语义**，与数据完全不符。
+- **生产 PG 实测证据（21 个交易日 join dwd_stk_limit + dwd_stock_bar_daily，共 117087 行）**：
+  | limit_status | 行数 | close vs prev_close | close=up_limit | close=down_limit | low=up_limit | high=down_limit |
+  | 0.0 | 2132 | 全平盘 | 0 | 0 | 0 | 0 |
+  | 1.0 | 47687 | 全上涨 | 0 | 0 | 0 | 0 |
+  | 2.0 | 1766 | 全上涨 | 1766 | 0 | 0（盘中开板） | 0 |
+  | 3.0 | 96 | 全上涨 | 96 | 0 | 96（一字） | 0 |
+  | 4.0 | 64751 | 全下跌 | 0 | 0 | 0 | 0 |
+  | 5.0 | 598 | 全下跌 | 0 | 598 | 0 | 0（盘中开板） |
+  | 6.0 | 53 | 全下跌 | 0 | 53 | 0 | 53（一字） |
+  → 涨停 = 2 或 3，跌停 = 5 或 6；0/1/4 全部非涨跌停。**旧映射 `IN (1,5)=涨停 / IN (2,6)=跌停` 全错位**：最新交易日 2026-12-11 把 2869 只标成涨停（真实 61）、64 只标成跌停（真实 12）。
+- **改法**：`warehouse/serving/c-end-metrics.sql` 与 `warehouse/serving/c-end-themes.sql` 全部映射改为 `limit_status::numeric IN (2,3)` = 涨停、`IN (5,6)` = 跌停；v_cend_limit_ladder 的 CASE 改为 2|3→'U'、5|6→'D'、0/1/4→NULL（非涨跌停不入梯队）。
+- **Z（触及未封）不能读 limit_status**：实测 high=up_limit 且 close<up_limit 的行分布在 1.0(685)/4.0(40)/5.0(2)，而 3.0 的 96 行全部 close=up_limit（一字板）。若需要「触及未封」语义必须由价格比较派生（`high = up_limit AND close < up_limit`），本轮暂不引入 Z（H3 m02407 未裁定）。
+- **性能根因（dwd 零二级索引）**：`grep -c "CREATE INDEX" warehouse/dwd/schema.sql` = 0，PG 实测每表只有 `*_pkey`。C 端视图里的 `MAX(trade_date)` 与 `DISTINCT ON (instrument_id) ORDER BY trade_date DESC` 全表扫 11.7 万行 → 命中 `services/market/src/plugin.ts:115-121` 的 `query_timeout: 1000` → `Error: Query read timeout`（PgCEndMetricsRepo.getMarketOverview / getLimitLadder / PgCEndThemeRepo.getSentimentMarket 三端点 500）。
+- **性能改法（固化 9 索引）**：8 张表的 `(trade_date)` + `dwd_index_member_all (instrument_id, snapshot_date DESC)`。生产实测（statement_timeout=1000 下）：v_cend_market_overview 40142ms→40.142ms、v_cend_limit_ladder 3560ms→692.122ms、v_cend_theme_sentiment_market 14.1s→782.871ms，API 7/7 端点 200。
+- **部署教训**：L202 的映射错误能在生产存活两周，是因为**没有一条测试拿真实编码去对价格**。新增静态守门测试 `warehouse/tests/test_cend_limit_encoding.py` 只断言 SQL 文本里的编码集合，真正的正确性锚是上表的实测交叉验证——后续任何口径变更都必须重跑该交叉验证 SQL。
+- **待办**：待 H4 复核（口径变更须 H4 签，签字前按本实现）；ECS 重应用 schema.sql 索引段 + 重跑 load 后复验 v_cend_limit_ladder（应为 61 涨停/12 跌停量级，非 2869/64）。
+- **L0 边界**：本轮未签任何 go-live；tushare 授权 0/3（红线①）仍属 owner。
+
