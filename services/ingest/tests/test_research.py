@@ -1160,6 +1160,52 @@ def test_sync_research_per_period_batch_ids_are_unique_per_period(
     assert batch_ids[1].endswith("-20240630")
 
 
+def test_sync_research_per_period_dedupe_goes_to_top_level_not_datasets(
+    tmp_path: Path,
+) -> None:
+    """L211 回归：折叠统计写 research_coverage.json 的顶层 period_dedupe，不进 datasets。
+
+    A2 loader（warehouse/ods/loader.py load_research_coverage）要求 datasets.* 必须带
+    合法 coverage 值 + snapshot_date；per_period 财报没有快照语义，混进 datasets 会让
+    整个 warehouse.load 抛 OdsFormatError（2026-12-13 生产 load exit 1 的根因）。
+    """
+    periods = [date(2024, 3, 31)]
+    entries = [
+        entry(
+            "fina_indicator_vip",
+            {"period": period.strftime("%Y%m%d"), "offset": 0, "limit": 6000},
+            [
+                fina_row(end_date="20240331", ann_date="20240430", eps="11.0", update_flag="0"),
+                fina_row(end_date="20240331", ann_date="20240625", eps="12.0", update_flag="1"),
+            ],
+        )
+        for period in periods
+    ]
+    adapter, _, clock = _adapter(entries)
+    storage = SqliteStorage(":memory:")
+    ods_root = tmp_path / "ods"
+    result = sync_research(
+        adapter,
+        storage,
+        datasets=["fina_indicator"],
+        start=date(2024, 1, 1),
+        end=date(2024, 3, 31),
+        ods_root=ods_root,
+        clock=clock,
+    )
+    assert result.status == "succeeded"
+    assert result.rows_by_dataset["fina_indicator"] == 1  # 折叠后只剩最新披露一行
+    payload = json.loads((ods_root / "_meta" / "research_coverage.json").read_text("utf-8"))
+    # datasets 只装快照数据集：per_period 端点不得出现在这里（否则 A2 loader 拒库）。
+    assert "fina_indicator" not in payload["datasets"]
+    stats = payload["period_dedupe"]["fina_indicator"]
+    assert stats["mode"] == "per_period"
+    assert stats["period_dedupe"]["input_rows"] == 2
+    assert stats["period_dedupe"]["output_rows"] == 1
+    assert stats["period_dedupe"]["dropped_rows"] == 1
+    assert stats["period_dedupe"]["conflicting_keys"] == 1
+    assert stats["period_dedupe_by_period"]["2024-03-31"]["versioned_keys"] == 1
+
 def test_period_dates_and_estimate_use_quarter_ends() -> None:
     # L208 方案甲：per_period 的迭代集合=窗口内季末日；750 天量级窗口 ≈ 8 个报告期。
     from market_ingest.sync import _period_dates

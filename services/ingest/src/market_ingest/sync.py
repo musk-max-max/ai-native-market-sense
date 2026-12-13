@@ -1176,6 +1176,8 @@ def sync_research(
     days_done = 0
     rejected_total = 0
     coverage: dict[str, dict[str, Any]] = {}
+    #: per_period 财务端点折叠统计（与 coverage 分开，避免污染快照数据集契约）。
+    period_dedupe_coverage: dict[str, dict[str, Any]] = {}
     #: stk_limit 当期「名称含 ST 但 limit_pct=10」的计数（H4 m03258 第 1 条；仅用 ODS 内
     #: instrument 基线做名称交集，不反推 ST、不据此改档）。
     st_rows_by_day: list[tuple[date, list[dict[str, Any]]]] = []
@@ -1355,18 +1357,26 @@ def sync_research(
                             rejected_count=rejected_total,
                         )
                         # L211：per_period 财务端点的多版本披露折叠统计（审计可查，不静默丢弃）。
+                        # 写入 research_coverage.json 的独立顶层 period_dedupe 块，不进 datasets——
+                        # A2 loader 的 datasets.*.coverage/snapshot_date 契约只描述快照数据集。
                         meta = getattr(source, "last_research_meta", {}).get(dataset)
                         if isinstance(meta, Mapping) and meta.get("period_dedupe"):
-                            merged = dict(coverage.get(dataset) or {})
-                            periods = dict(merged.get("period_dedupe_by_period") or {})
+                            entry = dict(period_dedupe_coverage.get(dataset) or {})
+                            periods = dict(entry.get("period_dedupe_by_period") or {})
                             periods[period.isoformat()] = dict(meta["period_dedupe"])
-                            merged["period_dedupe_by_period"] = periods
-                            merged["period_dedupe"] = {
-                                key: sum(int(entry.get(key) or 0) for entry in periods.values())
-                                for key in ("input_rows", "output_rows", "dropped_rows", "versioned_keys", "conflicting_keys")
+                            entry["mode"] = meta.get("mode", "per_period")
+                            entry["period_dedupe_by_period"] = periods
+                            entry["period_dedupe"] = {
+                                key: sum(int(item.get(key) or 0) for item in periods.values())
+                                for key in (
+                                    "input_rows",
+                                    "output_rows",
+                                    "dropped_rows",
+                                    "versioned_keys",
+                                    "conflicting_keys",
+                                )
                             }
-                            merged["mode"] = meta.get("mode", "per_period")
-                            coverage[dataset] = merged
+                            period_dedupe_coverage[dataset] = entry
                         days_done += 1
                         storage.set_checkpoint(dataset, _MARKET_SCOPE, period, run_id, clock())
                         checkpoints[dataset] = period.isoformat()
@@ -1601,6 +1611,7 @@ def sync_research(
             source_channel=source_channel,
             authorization_status=auth,
             endpoint_host=host,
+            period_dedupe=period_dedupe_coverage,
         )
         quality = _research_source_quality(
             root,
@@ -1658,6 +1669,7 @@ def _write_research_coverage(
     source_channel: str | None = None,
     authorization_status: str | None = None,
     endpoint_host: str | None = None,
+    period_dedupe: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> Path:
     """写 ``<ods_root>/_meta/research_coverage.json``（快照覆盖率审计，H4 m02718）。
 
@@ -1684,6 +1696,10 @@ def _write_research_coverage(
         "endpoint_host": endpoint_host,
         "datasets": datasets,
     }
+    if period_dedupe:
+        # L211：per_period 财务端点多版本披露折叠审计（取最新披露口径）。与 datasets
+        # 分开存放——A2 loader 的 datasets.*.coverage/snapshot_date 契约只覆盖快照数据集。
+        payload["period_dedupe"] = {name: dict(meta) for name, meta in period_dedupe.items()}
     target = directory / "research_coverage.json"
     tmp = target.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True), encoding="utf-8")
