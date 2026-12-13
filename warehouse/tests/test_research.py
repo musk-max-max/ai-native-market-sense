@@ -82,8 +82,9 @@ def _load_single(tmp_path: Path, endpoint: str, rows: list[dict]) -> list[Batch]
 
 
 def test_loader_registers_all_endpoints():
-    # 基础 4（bar/adj_factor/instrument/fundamental）+ 研究 12（7 原有 + 4 P2 + L210 income）。
-    assert len(ENDPOINT_SCHEMAS) == 16
+    # 基础 4（bar/adj_factor/instrument/fundamental）+ 研究 13（7 原有 + 4 P2 + L210 income
+    # + L216 dc_index）。
+    assert len(ENDPOINT_SCHEMAS) == 17
     for endpoint in TABLE_BY_ENDPOINT:
         assert ENDPOINT_SCHEMAS.get(endpoint) == f"{endpoint}.v1"
     for endpoint in ("stk_limit", "fina_indicator", "index_classify", "index_member_all", "income"):

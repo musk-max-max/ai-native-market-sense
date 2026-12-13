@@ -145,6 +145,20 @@ RESEARCH_VALUE_FIELDS: dict[str, tuple[str, ...]] = {
     "index_member_all": (
         "name","l1_name","l2_name","l3_name","in_date","out_date","is_new","coverage",
     ),
+    # L216：dwd_dc_index 的非主键列（PK 是 (board_code, trade_date)，见 RESEARCH_KEY_FIELDS）。
+    "dc_index": (
+        "board_name",
+        "leading_name",
+        "leading_code",
+        "pct_change",
+        "leading_pct",
+        "total_mv",
+        "turnover_rate",
+        "up_num",
+        "down_num",
+        "idx_type",
+        "level",
+    ),
 }
 
 FUNDAMENTAL_VALUE_FIELDS = (
@@ -221,6 +235,8 @@ class DwdState:
     income: dict[tuple[Any, ...], dict[str, Any]] = field(default_factory=dict)
     index_classify: dict[tuple[Any, ...], dict[str, Any]] = field(default_factory=dict)
     index_member_all: dict[tuple[Any, ...], dict[str, Any]] = field(default_factory=dict)
+    # L216：dc_index=(board_code, trade_date)（东财板块行情；板块非证券，无 instrument_id）。
+    dc_index: dict[tuple[Any, ...], dict[str, Any]] = field(default_factory=dict)
     # 已注册为研究 endpoint、但尚未建模的批次（如 A1 新增而 A2 未跟进）——显式暴露，不静默丢。
     unmodeled_research: set[str] = field(default_factory=set)
 
@@ -475,6 +491,8 @@ RESEARCH_KEY_FIELDS: dict[str, tuple[str, ...]] = {
     # index_classify / index_member_all 是快照：主键含 snapshot_date（由信封 as_of 的日期派生）。
     "index_classify": ("index_code", "snapshot_date"),
     "index_member_all": ("instrument_id", "l1_code", "l2_code", "l3_code", "snapshot_date"),
+    # L216：板块不是证券，主键是板块代码而非 instrument_id。
+    "dc_index": ("board_code", "trade_date"),
 }
 
 # snapshot 类 endpoint：行内没有 trade_date，快照日 = 信封 source.as_of 的日期（A1 dt=运行日）。

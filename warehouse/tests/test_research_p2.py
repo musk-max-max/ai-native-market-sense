@@ -242,10 +242,13 @@ def test_reads_a1_smoke_root_with_all_research_endpoints():
         # 这里只做形状联调，不在 A2 测试里断言 A1 在途格式。
         pytest.skip(f"A1 research-ods-smoke 正在重生成，结构未定稿：{exc}")
     endpoints = {batch.endpoint for batch in batches}
-    # L210：income 由 ingest 的 *_vip period 端点产出，A1 的 research-ods-smoke 样本根尚未含它，
-    # 故这里断言「是研究端点的子集，且 smoke 根里除 income 外的研究端点齐全」。
+    # L210：income 由 ingest 的 *_vip period 端点产出，A1 的 research-ods-smoke 样本根尚未含它；
+    # L216：dc_index 同理（板块行情消费方 2026-12-14 才补，样本根未重新生成）。
+    # 故这里断言「是研究端点的子集，且 smoke 根里除这两个新端点外的研究端点齐全」。
     assert endpoints <= set(RESEARCH_ENDPOINTS), endpoints - set(RESEARCH_ENDPOINTS)
-    assert set(RESEARCH_ENDPOINTS) - endpoints == {"income"}, set(RESEARCH_ENDPOINTS) - endpoints
+    assert set(RESEARCH_ENDPOINTS) - endpoints == {"income", "dc_index"}, (
+        set(RESEARCH_ENDPOINTS) - endpoints
+    )
     state = build_dwd(batches)
     assert state.unmodeled_research == set()
     assert len(state.stk_limit) == 1

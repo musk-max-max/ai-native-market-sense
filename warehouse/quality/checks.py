@@ -225,6 +225,8 @@ RESEARCH_SIGNED_FIELDS = frozenset(
     {"change", "lhb_net_amount", "lhb_net_rate_pct", "net_buy_amount", "net_inflow_amount", "net_inflow_volume"}
 )
 RESEARCH_PCT_ABS_LIMIT = Decimal(1000)
+#: 非 *_pct 后缀但语义是水平百分比的字段（源端命名，如 dc_index.pct_change），同口径套 ±1000 护栏。
+RESEARCH_LEVEL_PCT_ALIASES = frozenset({"pct_change"})
 # 增速类字段（同比/环比 *_yoy_pct / *_qoq_pct）不是「水平值」，是「比率之比率」，分母趋零时
 # 量级天然爆炸：实测生产 ODS（2026-12-13）fina_indicator 97850 行里 q_profit_qoq_pct 最大
 # 13598002.7436、op_yoy_pct 2095555.0846、q_op_qoq_pct 1453206.6932……超过 ±1000 的 19034 条
@@ -627,6 +629,8 @@ RESEARCH_STATE_TABLES: tuple[str, ...] = (
     "fina_indicator",
     "index_classify",
     "index_member_all",
+    # L216：东财板块行情（板块非证券，只做 RES-01/RES-04 日期校验，不参与 RES-03 外键）。
+    "dc_index",
 )
 
 
@@ -668,7 +672,9 @@ def _check_research_row(
     for key, value in row.items():
         if not isinstance(value, Decimal) or key.endswith(("_at", "_date")):
             continue
-        if key.endswith("_pct"):
+        # L216：dc_index 的涨跌幅字段叫 pct_change（源端命名），是水平百分比，
+        # 与 *_pct 同口径套 ±1000 护栏；否则板块涨跌幅完全不受量纲校验。
+        if key.endswith("_pct") or key in RESEARCH_LEVEL_PCT_ALIASES:
             if key in RESEARCH_SIGNED_FIELDS:
                 continue
             if key.endswith(RESEARCH_GROWTH_SUFFIXES):

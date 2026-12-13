@@ -60,6 +60,8 @@ ENDPOINT_SCHEMAS: dict[str, str] = {
     "income": "income.v1",
     "index_classify": "index_classify.v1",
     "index_member_all": "index_member_all.v1",
+    # L216
+    "dc_index": "dc_index.v1",
 }
 
 BAR_FIELDS = ("instrument_id", "trade_date")
@@ -130,6 +132,10 @@ RESEARCH_ENDPOINTS: tuple[str, ...] = (
     "income",
     "index_classify",
     "index_member_all",
+    # L216（2026-12-14）：东财板块行情。生产实测 dwd_dc_index 一直 0 行——ingest 适配层
+    # 与 ODS 白名单早已有 dc_index，但 warehouse 侧四处全缺，批次落 ODS 后无人消费，
+    # 概览页「板块」tab 三个指标全空。源侧实测 1103 板块/日（地域 31 + 行业 496 + 概念 576）。
+    "dc_index",
 )
 
 RESEARCH_ROW_SPECS: dict[str, dict[str, Any]] = {
@@ -314,6 +320,27 @@ RESEARCH_ROW_SPECS: dict[str, dict[str, Any]] = {
         "dates": ("snapshot_date",),
         "text": ("index_code", "industry_name", "parent_code", "level", "industry_code",
                  "is_published", "classification_source"),
+    },
+    # L216：东财板块行情（dc_index doc=362）。主键是 board_code（板块代码，如 BK0145.DC），
+    # 不是 instrument_id —— 板块不是证券，不参与 RES-03 的 dim_instrument 外键校验。
+    # 源侧实测字段齐备：1103 行里 turnover_rate 全非空，up_num/down_num 1094 行非空。
+    "dc_index.v1": {
+        "id_field": "board_code",
+        "required": ("board_name",),
+        "decimal": (
+            "pct_change",
+            "leading_pct",
+            "total_mv",
+            "turnover_rate",
+        ),
+        "integer": ("up_num", "down_num"),
+        "text": ("board_name", "leading_name", "leading_code", "idx_type", "level"),
+        # C01 允许表：total_mv / turnover_rate 既是 tushare 源列名，也是 L169 建 dwd_dc_index 时
+        # 定下的 canonical 列名，且已被 serving.schema.sql 的 serving_research_dc_index、
+        # c-end-metrics.sql 的板块换手率均值、Console DataPlatformPage 的 PREFERRED_COLUMNS 消费。
+        # 改名要同步动已部署的 3 处 schema/视图 + 前端，收益不抵风险；故按 schema 白名单放行
+        # （与 daily_basic 的 pe/pe_ttm/pb 同一先例）。
+        "allowed_source_like": ("total_mv", "turnover_rate"),
     },
     # 指数成分快照：dt=运行日，行内无 trade_date；在退市/调出日期在 in_date/out_date。
     "index_member_all.v1": {

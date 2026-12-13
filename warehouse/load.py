@@ -383,6 +383,26 @@ INDEX_MEMBER_ALL_COLUMNS = (
 )
 INDEX_MEMBER_ALL_PK = ("instrument_id", "l1_code", "l2_code", "l3_code", "snapshot_date")
 
+#: L216：东财板块行情。板块不是证券，主键是板块代码而非 instrument_id（列序对齐
+#: warehouse/dwd/schema.sql 的 dwd_dc_index）。
+DC_INDEX_COLUMNS = (
+    "board_code",
+    "trade_date",
+    "board_name",
+    "leading_name",
+    "leading_code",
+    "pct_change",
+    "leading_pct",
+    "total_mv",
+    "turnover_rate",
+    "up_num",
+    "down_num",
+    "idx_type",
+    "level",
+    *_RESEARCH_META_COLUMNS,
+)
+DC_INDEX_PK = ("board_code", "trade_date")
+
 #: endpoint -> (表名, 列清单, PK, state 属性)。
 RESEARCH_TABLES: dict[str, tuple[str, tuple[str, ...], tuple[str, ...], str]] = {
     "daily_basic": ("dwd_daily_basic", DAILY_BASIC_COLUMNS, DAILY_BASIC_PK, "daily_basic"),
@@ -399,6 +419,8 @@ RESEARCH_TABLES: dict[str, tuple[str, tuple[str, ...], tuple[str, ...], str]] = 
     "income": ("dwd_research_income", INCOME_COLUMNS, INCOME_PK, "income"),
     "index_classify": ("dwd_index_classify", INDEX_CLASSIFY_COLUMNS, INDEX_CLASSIFY_PK, "index_classify"),
     "index_member_all": ("dwd_index_member_all", INDEX_MEMBER_ALL_COLUMNS, INDEX_MEMBER_ALL_PK, "index_member_all"),
+    # L216：dc_index 长期缺失消费方，导致 dwd_dc_index 恒 0 行（概览页「板块」tab 全空）。
+    "dc_index": ("dwd_dc_index", DC_INDEX_COLUMNS, DC_INDEX_PK, "dc_index"),
 }
 
 REVISION_COLUMNS = (
