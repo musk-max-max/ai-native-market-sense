@@ -637,11 +637,17 @@ def quality_reasons(report: QualityReport) -> list[str]:
         for violation in report.blocker_violations
     ]
     if quality_level(report) == "yellow":
+        # L216c 性能：report.blocker_violations 是 property，每次访问都会遍历
+        # report.results 重建整个列表。原来的写法在生成器里对每条 violation 求一次
+        # 该 property → O(V²)。生产 yellow 场景 V 可达数万（exemptions 21074 +
+        # warn 数千），实测 CPU 100% 卡在 score 与 [report] 之间十几分钟。
+        # 先物化成 set（Violation 是 frozen dataclass，可哈希），再判成员资格 → O(V)。
+        blockers = set(report.blocker_violations)
         reasons.extend(
             f"{violation.rule_id} {violation.instrument_id} {violation.trade_date}: {violation.detail}"
             for result in report.results
             for violation in result.violations
-            if result.category and violation not in report.blocker_violations
+            if result.category and violation not in blockers
         )
         if not reasons:
             reasons.append(f"质量分 {report.score:.2f} 低于绿阈值，yellow 放行")
