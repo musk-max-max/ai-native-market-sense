@@ -46,7 +46,9 @@ function tabLabel(key: string): string {
 function MetricRow({ metric }: { metric: MarketOverviewMetric }) {
   const value = metric.value_text ?? MISSING;
   const unit = metric.unit ?? '';
-  const unitSuffix = unit.length > 0 ? ' ' + unit : '';
+  // L215b：值为空（NULL=未知不表态）时不带单位后缀。否则「— 元」会把「没有数据」
+  // 说成「数值是 —、单位是元」，读数上像是有值。
+  const unitSuffix = unit.length > 0 && metric.value_text != null ? ' ' + unit : '';
   return (
     <List.Item
       data-testid={`overview-metric-${metric.metric_key}`}

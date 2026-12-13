@@ -181,7 +181,8 @@ SELECT 'quote.last_close_avg'::text AS metric_key,
        (SELECT AVG(close) FROM dwd_stock_bar_daily WHERE trade_date = (SELECT MAX(trade_date) FROM dwd_stock_bar_daily))::text AS value_text,
        '元'::text AS unit,
        'daily'::text AS dataset,
-       '直取'::text AS derivation
+       -- L215b：全市场 AVG 是跨行聚合，不是单行直取（口径见 c-end-metrics-catalog §1.4）。
+       '派生'::text AS derivation
 UNION ALL
 -- L215（2026-12-14）口径统一：C 端「涨停/跌停家数」一律排除 ST / *ST 并显式披露排除数
 -- （BRD MKT-04「ST 排除并显式列 excluded_st」；docs/design/c-end-h5-v2.md:76「不静默过滤」）。
@@ -216,7 +217,8 @@ SELECT 'quote.limit_st_excluded_count',
 UNION ALL
 SELECT 'flow.net_inflow_total',
        (SELECT SUM(net_inflow_amount) FROM dwd_moneyflow WHERE trade_date = (SELECT MAX(trade_date) FROM dwd_moneyflow))::text,
-       '元', 'moneyflow', '直取'
+       -- L215b：全市场 SUM 聚合 → 派生（原先误标 '直取'）。
+       '元', 'moneyflow', '派生'
 UNION ALL
 SELECT 'flow.margin_financing_balance',
        -- L215（2026-12-14）覆盖完整性守卫：dwd_margin 按交易所（SSE/SZSE/BSE，见
@@ -227,11 +229,14 @@ SELECT 'flow.margin_financing_balance',
                     ELSE SUM(financing_balance) END
           FROM dwd_margin
          WHERE trade_date = (SELECT MAX(trade_date) FROM dwd_margin))::text,
-       '元', 'margin', '直取'
+       -- L215b：本指标是跨交易所 SUM + 覆盖守卫的派生值，不是单行直取；
+       -- 原先标 '直取' 会让「数据来源/派生标记」失真（页面显示「margin · 直取」）。
+       '元', 'margin', '派生'
 UNION ALL
 SELECT 'flow.lhb_net_total',
        (SELECT SUM(lhb_net_amount) FROM dwd_top_list WHERE trade_date = (SELECT MAX(trade_date) FROM dwd_top_list))::text,
-       '元', 'top_list', '直取'
+       -- L215b：全市场 SUM 聚合 → 派生（原先误标 '直取'）。
+       '元', 'top_list', '派生'
 UNION ALL
 SELECT 'fundamental.pe_ttm_median',
        (SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY pe_ttm) FROM dwd_daily_basic WHERE trade_date = (SELECT MAX(trade_date) FROM dwd_daily_basic) AND pe_ttm > 0)::text,
