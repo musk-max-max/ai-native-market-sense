@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import re
+from bisect import bisect_left
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import ROUND_DOWN, ROUND_HALF_UP, ROUND_UP, Decimal
@@ -504,17 +505,23 @@ def _check_coverage(c: _Collector, state: DwdState) -> None:
         dates = sorted(b["trade_date"] for b in bars)
         if len(dates) < 2:
             continue
+        # PERF: set(dates) was rebuilt inside the while loop each day.
+        date_set = set(dates)
+        suspended_set = suspended.get(iid, set())
         current = dates[0]
         while current <= dates[-1]:
             if current.weekday() < 5:
                 c.bump("COMP-03")
-                if current not in set(dates) and current not in suspended.get(iid, set()):
+                if current not in date_set and current not in suspended_set:
                     c.flag("COMP-03", iid, current, "工作日既无 bar 也无停牌证据（禁止补 0，须查明）")
             current += timedelta(days=1)
 
 
 def _check_prev_close(c: _Collector, state: DwdState) -> None:
     prev_close_rule_evaluated = 0
+    # PERF：逐 bar 全表线性扫上一根是 O(n^2)（117k bar 实测 24min 未收敛）。
+    # 预建每标的有序日期列表 + bisect 定位前一根，整体 O(n log n)。
+    dates_by_instrument = _dates_by_instrument(state)
     for (iid, td), bar in state.bars.items():
         instrument = state.instruments.get(iid)
         prev_close = bar.get("prev_close")
@@ -522,7 +529,7 @@ def _check_prev_close(c: _Collector, state: DwdState) -> None:
             continue
         if instrument is not None and instrument.get("listed_at") == td:
             continue
-        prev_bar = _previous_bar(state, iid, td)
+        prev_bar = _previous_bar(state, iid, td, dates_by_instrument=dates_by_instrument)
         if prev_bar is None:
             continue
         factor_now = state.factor_for(iid, td)
@@ -548,12 +555,34 @@ def _check_prev_close(c: _Collector, state: DwdState) -> None:
             c.flag("CONS-02", iid, td, "instrument 不在 dim_instrument 中")
 
 
-def _previous_bar(state: DwdState, instrument_id: str, trade_date: date) -> dict[str, Any] | None:
-    prev = None
-    for (iid, td), bar in state.bars.items():
-        if iid == instrument_id and td < trade_date and (prev is None or td > prev["trade_date"]):
-            prev = bar
-    return prev
+def _dates_by_instrument(state: DwdState) -> dict[str, list[date]]:
+    # PERF: original linear scan per bar is O(n^2) (117k bars -> 1.37e10 compares,
+    # measured 24min without converging). Build sorted index once, then bisect.
+    dates: dict[str, list[date]] = {}
+    for (iid, td) in state.bars:
+        dates.setdefault(iid, []).append(td)
+    for values in dates.values():
+        values.sort()
+    return dates
+
+
+def _previous_bar(
+    state: DwdState,
+    instrument_id: str,
+    trade_date: date,
+    *,
+    dates_by_instrument: dict[str, list[date]] | None = None,
+) -> dict[str, Any] | None:
+    # Same semantics: latest bar of this instrument strictly before trade_date.
+    if dates_by_instrument is None:
+        dates_by_instrument = _dates_by_instrument(state)
+    candidates = dates_by_instrument.get(instrument_id)
+    if not candidates:
+        return None
+    idx = bisect_left(candidates, trade_date)
+    if idx == 0:
+        return None
+    return state.bars.get((instrument_id, candidates[idx - 1]))
 
 
 def assert_calendar_safe(trade_date: date) -> None:  # pragma: no cover - 占位，P1 接交易日历服务
