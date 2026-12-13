@@ -36,7 +36,18 @@ from .models import (
 #: 研究数据集 endpoint（KD-AIP0-INF-05，A2 建研 DWD/DWS 的 ODS 输入）。
 #: 日频研究接口（必须有 trade_date）；其余为时点/财务快照。
 _DAILY_RESEARCH_ENDPOINTS: frozenset[str] = frozenset(
-    {"top_list", "top_inst", "moneyflow", "margin", "hk_hold", "daily_basic", "index_daily", "stk_limit"}
+    {
+        "top_list",
+        "top_inst",
+        "moneyflow",
+        "margin",
+        "hk_hold",
+        "daily_basic",
+        "index_daily",
+        "stk_limit",
+        # L216：东财板块行情（日频，行内有 trade_date；主键 board_code + trade_date）。
+        "dc_index",
+    }
 )
 
 #: 报告期（季频）研究接口：按行内 report_end_date 分区、按 (instrument_id, report_end_date) 排序。
@@ -58,6 +69,11 @@ RESEARCH_ENDPOINTS: tuple[str, ...] = (
     "income",
     "index_classify",
     "index_member_all",
+    # L216：东财板块行情。适配层 _DATASET_MODES 早已有 dc_index="daily"，但本白名单
+    # （与 L210 的 income 同一个坑）漏了 → 生产 sync-research 报
+    # unsupported research endpoint: 'dc_index'。三处白名单必须同步：
+    # 本文件 RESEARCH_ENDPOINTS + warehouse/ods/loader.py + config/ingest.yaml。
+    "dc_index",
 )
 
 #: endpoint -> schema（与 A2 loader 的 ENDPOINT_SCHEMAS 保持一致）。

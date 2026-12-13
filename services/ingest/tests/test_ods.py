@@ -193,3 +193,59 @@ def test_display_rows_reject_non_whitelisted_fields() -> None:
     row["lot_size"] = 100
     with pytest.raises(OdsFormatError):
         validate_display_instrument_rows([row])
+
+
+# --------------------------------------------------------------------------
+# L216：三处白名单必须同步
+# --------------------------------------------------------------------------
+# 背景：dc_index 的适配层（research.py _DATASET_MODES）与 DEFAULT_RESEARCH_DATASETS
+# 早就有，但 ingest 的 ods.py RESEARCH_ENDPOINTS 白名单漏了它 →
+# 生产 sync-research 直接报 unsupported research endpoint: 'dc_index'
+# （与 L210 的 income 完全同一个坑）。这条测试把三处白名单钉在一起：
+#   services/ingest/src/market_ingest/ods.py  RESEARCH_ENDPOINTS（写出侧）
+#   warehouse/ods/loader.py                  RESEARCH_ENDPOINTS（读取侧）
+#   services/ingest/config/ingest.yaml        research.datasets（生产调度来源）
+# 任何一处漏列都会让数据在某一段静默断链。
+
+
+def test_dc_index_is_in_ingest_ods_whitelist() -> None:
+    from market_ingest.ods import RESEARCH_ENDPOINTS, research_rows
+
+    assert "dc_index" in RESEARCH_ENDPOINTS
+    rows = research_rows(
+        [
+            {
+                "board_code": "BK0145.DC",
+                "trade_date": "2026-12-11",
+                "board_name": "上海板块",
+                "pct_change": "-0.05",
+            }
+        ],
+        endpoint="dc_index",
+    )
+    assert rows[0]["board_code"] == "BK0145.DC"
+
+
+def test_dc_index_daily_partition_uses_trade_date() -> None:
+    from market_ingest.ods import partition_date_for
+
+    assert partition_date_for(
+        "dc_index",
+        [{"trade_date": "2026-12-11", "board_code": "BK0145.DC"}],
+        fallback=date(2026, 12, 13),
+    ) == date(2026, 12, 11)
+
+
+def test_dc_index_listed_in_warehouse_loader_and_config() -> None:
+    from pathlib import Path
+
+    import yaml
+
+    root = Path(__file__).resolve().parents[3]
+    loader_src = (root / "warehouse/ods/loader.py").read_text(encoding="utf-8")
+    assert '"dc_index"' in loader_src
+    config = yaml.safe_load(
+        (root / "services/ingest/config/ingest.yaml").read_text(encoding="utf-8")
+    )
+    assert "dc_index" in config["research"]["datasets"]
+
