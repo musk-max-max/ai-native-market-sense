@@ -343,9 +343,11 @@ RESEARCH_ROW_SPECS: dict[str, dict[str, Any]] = {
         "allowed_source_like": ("total_mv", "turnover_rate"),
     },
     # 指数成分快照：dt=运行日，行内无 trade_date；在退市/调出日期在 in_date/out_date。
+    # L217（2026-12-14）按生产实测：name 不在 required——源侧 is_new=N（已退出成分）行不返回名称，
+    # 实测 1932/7943 行 name 为 NULL。按 C10 不猜测补齐，改为可空（dwd 列同步放开 NOT NULL）。
     "index_member_all.v1": {
         "trade_date": False,
-        "required": ("snapshot_date", "name", "l1_code", "l1_name", "in_date", "is_new"),
+        "required": ("snapshot_date", "l1_code", "l1_name", "in_date", "is_new"),
         "dates": ("snapshot_date", "in_date", "out_date"),
         "text": ("name", "l1_code", "l1_name", "l2_code", "l2_name", "l3_code", "l3_name"),
         "enums": {"is_new": ("Y", "N")},

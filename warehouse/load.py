@@ -381,7 +381,8 @@ INDEX_MEMBER_ALL_COLUMNS = (
     "coverage",
     *_RESEARCH_META_COLUMNS,
 )
-INDEX_MEMBER_ALL_PK = ("instrument_id", "l1_code", "l2_code", "l3_code", "snapshot_date")
+# L217：PK 补 in_date（同行业多段成分期），与 warehouse/dwd/schema.sql 对齐。
+INDEX_MEMBER_ALL_PK = ("instrument_id", "l1_code", "l2_code", "l3_code", "in_date", "snapshot_date")
 
 #: L216：东财板块行情。板块不是证券，主键是板块代码而非 instrument_id（列序对齐
 #: warehouse/dwd/schema.sql 的 dwd_dc_index）。

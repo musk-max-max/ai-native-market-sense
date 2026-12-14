@@ -490,7 +490,9 @@ RESEARCH_KEY_FIELDS: dict[str, tuple[str, ...]] = {
     "income": ("instrument_id", "report_end_date"),
     # index_classify / index_member_all 是快照：主键含 snapshot_date（由信封 as_of 的日期派生）。
     "index_classify": ("index_code", "snapshot_date"),
-    "index_member_all": ("instrument_id", "l1_code", "l2_code", "l3_code", "snapshot_date"),
+    # L217：PK 补 in_date——同一标的可在同一 L3 行业里有多个不连续成分期（实测 SSE:600059
+    # 1997-05-16..2011-01-07 与 2011-01-10 起两段），旧 PK 会判成批次内主键重复（STRUCT-02）。
+    "index_member_all": ("instrument_id", "l1_code", "l2_code", "l3_code", "in_date", "snapshot_date"),
     # L216：板块不是证券，主键是板块代码而非 instrument_id。
     "dc_index": ("board_code", "trade_date"),
 }

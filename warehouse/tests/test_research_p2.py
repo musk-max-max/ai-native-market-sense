@@ -417,6 +417,79 @@ def test_snapshot_coverage_is_propagated():
     assert {r["coverage"] for r in state.index_classify.values()} == {"full_history"}
 
 
+# --------------------------------------------------------------------------
+# L217（2026-12-14）：生产首批 index_member_all 暴露的两处形状错误
+def test_index_member_name_is_optional_because_delisted_rows_lack_it():
+    """生产实测 1932/7943 行 name 为 NULL，全部是 is_new=N（已退出成分）行。
+
+    源端对已退出成分不返回证券名称。按 C10「缺失禁止补 0/禁止猜测补齐」不从前向 Y 行回填，
+    故 loader 的 required 不含 name、dwd 列放开 NOT NULL。
+    """
+    from warehouse.ods.loader import normalize_research_row
+
+    row = normalize_research_row(
+        "index_member_all.v1",
+        {
+            "instrument_id": "SSE:600059",
+            "snapshot_date": "2026-12-14",
+            "name": None,
+            "l1_code": "801120.SI",
+            "l1_name": "食品饮料",
+            "l2_code": "801126.SI",
+            "l3_code": "851233.SI",
+            "in_date": "1997-05-16",
+            "out_date": "2011-01-07",
+            "is_new": "N",
+        },
+        where="test",
+    )
+    assert row["name"] is None
+    assert row["is_new"] == "N"
+
+
+def test_index_member_pk_includes_in_date_so_reseating_the_same_l3_is_not_a_duplicate():
+    """同一标的可在同一 L3 行业里有多个不连续成分期，旧 PK 会判成批次内主键重复。
+
+    生产实测：SSE:600059 在 851233.SI（其他酒类）先 1997-05-16..2011-01-07、再 2011-01-10 起；
+    首批 7943 行里 100 组因此撞 PK（STRUCT-02 blocker）。PK 补 in_date 后应各成一行。
+    """
+    out_row = {
+        "instrument_id": "SSE:600059",
+        "name": None,
+        "l1_code": "801120.SI",
+        "l1_name": "食品饮料",
+        "l2_code": "801126.SI",
+        "l2_name": "非白酒",
+        "l3_code": "851233.SI",
+        "l3_name": "其他酒类",
+        "in_date": date(1997, 5, 16),
+        "out_date": date(2011, 1, 7),
+        "is_new": "N",
+        "snapshot_date": date(2024, 1, 3),
+    }
+    back_row = dict(
+        out_row,
+        name="古越龙山",
+        in_date=date(2011, 1, 10),
+        out_date=None,
+        is_new="Y",
+    )
+    state = build_dwd([_batch("index_member_all", [out_row, back_row], as_of=SNAPSHOT_AS_OF)])
+    assert len(state.index_member_all) == 2
+    assert [issue for issue in state.issues if issue.rule_id == "STRUCT-02"] == []
+    report = run_quality_checks(state)
+    assert "STRUCT-02" not in {v.rule_id for r in report.results for v in r.violations}
+
+
+def test_index_member_load_pk_matches_schema_pk():
+    """load.py 的 PK 必须与 schema.sql 的 PRIMARY KEY 一致（否则 ON CONFLICT 找不到唯一约束）。"""
+    sql = (ROOT / "warehouse/dwd/schema.sql").read_text(encoding="utf-8")
+    table = sql.split("CREATE TABLE IF NOT EXISTS dwd_index_member_all (")[1].split("\n);")[0]
+    pk_sql = re.search(r"PRIMARY KEY \(([^)]+)\)", table).group(1)
+    pk_sql = tuple(part.strip() for part in pk_sql.split(","))
+    assert RESEARCH_TABLES["index_member_all"][2] == pk_sql
+
+
 def test_coverage_meta_file_reader(tmp_path):
     from warehouse.ods.loader import load_research_coverage
 

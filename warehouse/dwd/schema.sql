@@ -422,13 +422,20 @@ CREATE TABLE IF NOT EXISTS dwd_index_classify (
 );
 COMMENT ON TABLE dwd_index_classify IS '申万行业树快照（L1/L2/L3）；主键含 snapshot_date，多日快照共存，append-only，历史快照不可回补';
 
--- 7.11 申万三级成分（index_member_all.v1，时点快照）——PK (instrument_id, l1/l2/l3_code, snapshot_date)
+-- 7.11 申万三级成分（index_member_all.v1，时点快照）——PK (instrument_id, l1/l2/l3_code, in_date, snapshot_date)
 -- 保留 in_date/out_date/is_new 全字段（H4：禁止只存最新快照，否则回测有幸存者偏差）；
 -- 支持按任意 as-of 日期查历史成分：WHERE snapshot_date <= :as_of AND in_date <= :as_of AND (out_date IS NULL OR out_date > :as_of)。
+--
+-- L217（2026-12-14）两处按生产实测修正：
+--   ① PK 补 in_date：同一标的可在**同一 L3 行业**里有多个不连续的成分期（如 SSE:600059 先
+--      1997-05-16..2011-01-07、再 2011-01-10 起，两次 in_date 不同、out_date/is_new 不同）。
+--      旧 PK 缺 in_date → 生产首批 7943 行里 100 组主键重复（STRUCT-02 blocker）。加 in_date 后实测 0 重复。
+--   ② name 改可空：源侧 is_new=N（已退出成分）行**不返回**证券名称（实测 1932/7943 行 name 为 NULL，
+--      全部是 N 行）。按 C10「缺失禁止补 0/禁止猜测补齐」，不从前向 Y 行回填，直接承认源端缺字段。
 CREATE TABLE IF NOT EXISTS dwd_index_member_all (
     instrument_id   text        NOT NULL,
     snapshot_date   date        NOT NULL,
-    name            text        NOT NULL,
+    name            text,
     l1_code         text        NOT NULL,
     l1_name         text,
     l2_code         text        NOT NULL,
@@ -444,9 +451,9 @@ CREATE TABLE IF NOT EXISTS dwd_index_member_all (
     fetched_at      timestamptz NOT NULL,
     batch_id        text        NOT NULL,
     ingested_at     timestamptz NOT NULL,
-    PRIMARY KEY (instrument_id, l1_code, l2_code, l3_code, snapshot_date)
+    PRIMARY KEY (instrument_id, l1_code, l2_code, l3_code, in_date, snapshot_date)
 );
-COMMENT ON TABLE dwd_index_member_all IS '申万三级成分时点快照；保留 in_date/out_date/is_new，多日快照共存，支持任意 as-of 历史成分（防幸存者偏差）';
+COMMENT ON TABLE dwd_index_member_all IS '申万三级成分时点快照；保留 in_date/out_date/is_new，多日快照共存，支持任意 as-of 历史成分（防幸存者偏差）；PK 含 in_date 以容纳同行业多段成分期；name 在源侧 is_new=N 行缺失，故可空';
 
 -- --------------------------------------------------------------------------
 -- 实时行情快照（AKshare 东方财富源，A1 P1 任务）
