@@ -100,6 +100,8 @@ EMPTY_GUARDED: tuple[tuple[str, str], ...] = (
     ("sector.board_up_count", "dwd_dc_index"),
     ("sector.board_down_count", "dwd_dc_index"),
     ("research.fund_nav_count", "dwd_research_fund_nav"),
+    # L219（2026-12-14）：期货结算价空源守卫（原为裸标量子查询，无守卫锚）。
+    ("research.fut_settle_latest", "dwd_research_fut_settle"),
 )
 
 
@@ -114,3 +116,17 @@ def test_empty_source_metrics_yield_null_not_zero() -> None:
         assert f"NOT EXISTS (SELECT 1 FROM {table}) THEN NULL" in branch, (
             f"{metric_key} 缺空源守卫：{table} 无数据时必须给 NULL，不能给 count=0"
         )
+
+
+def test_fut_settle_latest_uses_latest_trade_date_not_ingest_order() -> None:
+    """L219：latest 必须按业务日 trade_date 取，不能按写入时间（回补旧日期会覆盖最新结算价）。"""
+    branch = next(
+        b
+        for b in _overview_sql().split("UNION ALL")
+        if "'research.fut_settle_latest'" in b
+    )
+    assert "WHERE settlement_price IS NOT NULL" in branch, "结算价缺失行不得占位（C10 不补 0）"
+    assert "ORDER BY trade_date DESC, ingested_at DESC, futures_code" in branch, (
+        "latest 语义：先取最新 trade_date，再按写入时间与合约代码决胜；不得只按 ingested_at"
+    )
+    assert "ORDER BY ingested_at DESC LIMIT 1" not in branch, "旧的最后写入语义不得回归"

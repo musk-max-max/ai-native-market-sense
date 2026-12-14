@@ -78,7 +78,7 @@
 |---|---|---|---|---|---|---|
 | 1 | 基金净值 | `dwd_research_fund_nav.unit_nav` | 元 | fund_nav | 全市场快照 | 直取 |
 | 2 | 基金日收益 | `dwd_research_fund_nav.unit_nav_return_pct` | % | fund_nav | 全市场快照 | 直取 |
-| 3 | 期货结算价 | `dwd_research_fut_daily.settlement` | 元 | fut_daily | 全市场快照 | 直取 |
+| 3 | 期货结算价 | `dwd_research_fut_settle.settlement_price`（L219 更正：原写 fut_daily.settlement，与 serving SQL 实际取数表不符；空源/全 NULL → NULL） | 元 | fut_settle | 全市场快照 | 直取 |
 | 4 | 期权持仓量 | `dwd_research_opt_daily.volume` | 张 | opt_daily | 全市场快照 | 直取 |
 | 5 | 可转债收盘 | `dwd_research_cb_daily.close`（注：dwd_research_cb_daily 无 close，用 open 代） | 元 | cb_daily | 全市场快照 | 直取 |
 | 6 | 外汇开盘 | `dwd_research_fx_daily.open` | - | fx_daily | 全市场快照 | 直取 |

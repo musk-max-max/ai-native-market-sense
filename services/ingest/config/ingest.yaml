@@ -77,7 +77,6 @@ research:
     # 「配了消费者、没配生产者」——index_member_all 同样只在 DEFAULT_RESEARCH_DATASETS
     # 里，配置不列就永不拉。生产实测：serving.v_cend_limit_ladder 73 行 l1_name/l2_name
     # 全 NULL（板块归属缺失），根因就是这个。
-    # 注：margin_detail / stk_holdernumber / pledge_stat 也已被 C 端视图引用，但它们在
     - index_member_all
     # L218（2026-12-14）：C 端视图已引用、适配层字段映射按源实测重写后接入的三数据集。
     # pledge_stat：按 end_date 取周频快照（非快照日 0 行，daily 模式空批次不报错）；

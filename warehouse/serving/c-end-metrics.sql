@@ -297,8 +297,21 @@ SELECT 'research.fund_nav_count',
           FROM dwd_research_fund_nav)::text,
        '只', 'fund_nav', '派生'
 UNION ALL
+-- L219（2026-12-14）空源守卫 + latest 语义修正：
+--   1) 空源/全 NULL 时必须 NULL（未知不表态，同 L215d）。原标量子查询空表虽也返回 NULL，
+--      但没有任何守卫锚，无法与「0 元」区分；显式 NOT EXISTS 让空源语义可测可审。
+--   2) 原 ORDER BY ingested_at DESC 取的是「最后写入行」，回补旧交易日时会用旧结算价
+--      覆盖最新结算价（ingest 时间 ≠ 业务时点）。改为按 trade_date DESC 取最新交易日，
+--      再以 ingested_at DESC + futures_code 决胜，保证同批多行结果稳定。
+--   3) WHERE settlement_price IS NOT NULL：最新交易日若结算价缺失，不得返回 NULL 行占位，
+--      跳过该行取最近一个有值的交易日（空值不补 0，C10）。
 SELECT 'research.fut_settle_latest',
-       (SELECT settlement_price FROM dwd_research_fut_settle ORDER BY ingested_at DESC LIMIT 1)::text,
+       (SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM dwd_research_fut_settle) THEN NULL
+                    ELSE settlement_price END
+          FROM dwd_research_fut_settle
+         WHERE settlement_price IS NOT NULL
+         ORDER BY trade_date DESC, ingested_at DESC, futures_code
+         LIMIT 1)::text,
        '元', 'fut_settle', '直取'
 UNION ALL
 SELECT 'research.hk_hold_total_ratio',
