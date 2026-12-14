@@ -73,6 +73,14 @@ research:
     # 配置没列 → 生产 production-sync.sh 走配置默认值就永远不拉 → dwd_dc_index 恒 0 行
     # → 概览页「板块」tab 三个指标全空。源侧实测 1103 板块/日、1 通/交易日。
     - dc_index
+    # L217（2026-12-14）：C 端视图实际引用、但配置没列的数据集。L216 的教训是
+    # 「配了消费者、没配生产者」——index_member_all 同样只在 DEFAULT_RESEARCH_DATASETS
+    # 里，配置不列就永不拉。生产实测：serving.v_cend_limit_ladder 73 行 l1_name/l2_name
+    # 全 NULL（板块归属缺失），根因就是这个。
+    # 注：margin_detail / stk_holdernumber / pledge_stat 也已被 C 端视图引用，但它们在
+    # warehouse 侧尚无消费方（loader/build/load 三处白名单缺）→ 加进配置只会落 ODS 不落
+    # DWD，故留待 L218 连同适配层字段映射一起补（实测 pledge_stat 源字段与现映射不一致）。
+    - index_member_all
   # 指数日线基准（canonical EXCH:CODE；上游只读接口要求原始代码字段必填，按代码逐个取）。
   index_codes:
     - SSE:000001
