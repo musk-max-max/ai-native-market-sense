@@ -1,5 +1,5 @@
 /**
- * 多维度市场概览（金融维度目录 v1.0 · 5 tab）。
+ * 多维度市场概览（金融维度目录 v1.0 · 6 tab：行情/资金/基本面/板块/指数/研究）。
  *
  * 数据源：GET /v1/c-end/overview (CEndMetricsRepo.getMarketOverview)。
  * antd-mobile 组件：Tabs + Card + List。
@@ -19,6 +19,7 @@ const DOMAIN_TABS: readonly { key: string; testid: string }[] = [
   { key: 'fundamental', testid: 'tab-fundamental' },
   { key: 'sector', testid: 'tab-sector' },
   { key: 'index', testid: 'tab-index' },
+  { key: 'research', testid: 'tab-research' },
 ];
 
 function groupByDomain(
@@ -39,6 +40,7 @@ function tabLabel(key: string): string {
     fundamental: copy.metrics.tabFundamental,
     sector: copy.metrics.tabSector,
     index: copy.metrics.tabIndex,
+    research: copy.metrics.tabResearch,
   };
   return map[key] ?? key;
 }

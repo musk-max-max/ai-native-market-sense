@@ -2,7 +2,7 @@
   "version": "2026.11.5",
   "side": "frontend",
   "generatedFrom": "web/h5/src/lib/copy.ts",
-  "hash": "216f9f2f59945eeaa79f1dd71aa700e33a552fb86f1c3a22b17df0233b833150",
+  "hash": "841a61025b8ce0cc136b8fb464a8ad7ed0f389390c9952cd718bfb35b727763a",
   "strings": [
     " / ",
     " · ",
@@ -245,6 +245,7 @@
     "盈利质量",
     "直取",
     "相对基准对比",
+    "研究",
     "科创板",
     "移除自选",
     "等权组合表现",

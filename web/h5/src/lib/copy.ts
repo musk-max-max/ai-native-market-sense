@@ -516,6 +516,7 @@ export const copy = {
     tabFundamental: '基本面',
     tabSector: '板块',
     tabIndex: '指数',
+    tabResearch: '研究',
     derived: '派生',
     direct: '直取',
     stockPageAriaLabel: '个股多维度',
