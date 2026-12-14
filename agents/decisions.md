@@ -2482,3 +2482,19 @@ Open objectives: ①H3 正式回签 f58 前端快照（A7 已发）②H3 回签�
 - **全量结果**：instruments 5,582；bars 111,512（20 日）；research 全数据集成功；stk_limit 113,153；fina_indicator 48,925；income 47,956（季频 750d 窗口）；warehouse.load quality **score=85.0 grade=yellow blocked=False**（RES-03 exemptions=20,071，按 --skip-rule 降级），`[OK] 已写入`：upsert_instrument 5582 / bar 111512 / suspended 115 / daily_basic 111512 / index_daily 100 / top_list 1639 / top_inst 8171 / moneyflow 111626 / margin 60 / hk_hold 20071 / stk_limit 113153 / fina_indicator 48925 / income 47956 / index_member_all 7943 / dc_index 21747 / **pledge_stat 9052 / margin_detail 89840 / stk_holdernumber 8420**。
 - **落库后验证（PG）**：margin_detail 89,840 行/20 日、pledge_stat 24,637 行/11 快照日（两批 sync 累积：09-25..12-12 历史 + 11-14..12-13 窗口）、stk_holdernumber 8,420 行/43 个公告日；`serving.v_cend_stock_metrics` 5,582 行，`pledged_shares` 非空 2,310、`holder_number` 非空 3,894、`avg_market_value` 全 NULL（源无字段，按口径 NULL）、最新 `quote_trade_date`=2026-12-11；`serving.v_cend_limit_ladder` 73 行（含 l1/l2 板块名）；`serving.v_cend_market_overview` 20 行。
 - **L0 边界**：L218 三数据集字段口径仍待 H4 复核（本生产落库按当前实现执行并在此留痕）；未签任何 go-live。
+
+## L219 — research.fut_settle_latest 空源守卫 + latest 按 trade_date 语义（L0 亲跑，2026-12-14）
+
+- **触发**：上一轮收尾列出遗留项「research.fut_settle_latest 补齐空源守卫」；审视发现原分支不仅缺守卫，`ORDER BY ingested_at DESC` 还是「最后写入」而非「最新交易日」，回补旧日期会覆盖最新结算价，且同交易日多合约时结果不稳定。
+- **改动**：
+  - `warehouse/serving/c-end-metrics.sql` 的 `research.fut_settle_latest` 分支：
+    - 加 `CASE WHEN NOT EXISTS (SELECT 1 FROM dwd_research_fut_settle) THEN NULL ELSE settlement_price END` —— 空源/全 NULL → NULL（同 L215d「未知不表态」口径，不补 0）。
+    - 加 `WHERE settlement_price IS NOT NULL`（C10 缺失禁止补 0）。
+    - 排序改为 `ORDER BY trade_date DESC, ingested_at DESC, futures_code LIMIT 1` —— 取最新交易日的结算价；trade_date 相同再按最新写入、再按合约代码升序决胜，保证确定性。
+  - `warehouse/tests/test_cend_derivation_labels.py`：`EMPTY_GUARDED` 增加 `("research.fut_settle_latest", "dwd_research_fut_settle")`；新增 `test_fut_settle_latest_uses_latest_trade_date_not_ingest_order`（断言 `settlement_price IS NOT NULL`、`ORDER BY trade_date DESC, ingested_at DESC, futures_code`、旧 `ORDER BY ingested_at DESC LIMIT 1` 不回归）。
+  - `docs/design/c-end-metrics-catalog-2026-11-11.md:81`：期货结算价行由 `dwd_research_fut_daily.settlement` / fut_daily 更正为 `dwd_research_fut_settle.settlement_price` / fut_settle（此前文档与 SQL 不一致），并注 L219 更正 + 空源→NULL。
+  - `services/ingest/config/ingest.yaml`：删除 L218 commit e1e87ac 误删两行后残留的断句注释（`# 注：margin_detail / ... 但它们在`），`- index_member_all` 保留。
+- **实测（生产 PG 已应用并验证）**：`warehouse/serving/c-end-metrics.sql` 经 `psql -v ON_ERROR_STOP=1` 应用到 ECS PG 容器 `market-sense-e2e-postgres-1`（APPLY_RC=0）；查询 `serving.v_cend_market_overview`：`research.fund_nav_count|<NULL>|只|fund_nav|派生`、`research.fut_settle_latest|<NULL>|元|fut_settle|直取`、`research.hk_hold_total_ratio|15534.1500|%|hk_hold|派生`；`fut_settle_rows=0`、`overview_rows=20`。`pg_get_viewdef` 实测含 `NOT (EXISTS (SELECT 1 FROM dwd_research_fut_settle ...))`、`settlement_price IS NOT NULL`、`ORDER BY ... trade_date DESC, ... ingested_at DESC, ... futures_code LIMIT 1`（PG 会把 NOT EXISTS 重写为 NOT (EXISTS ...) 并加表别名，字面 position 匹配不适用，属格式差异）。
+- **门禁**：`warehouse/tests` **275 passed, 2 skipped**（原 274，+1 新测试）；`services/ingest/tests` **246 passed**；ingest mypy clean；`test_cend_derivation_labels.py` 4 passed。
+- **H4 复核材料汇编**：新建 `reviews/data/H4-data-caliber-review-2026-12-14.md`（L211–L219 共 11 项 + 历史遗留附录 + 证据/sha256 + 待签栏），**签字栏留空，待 H4 复核；L0 不代签**（红线：口径变更须 H4 签，签字前按本实现）。复核项含：L211 BIZ-01/RES-02、L212 limit_status 语义、L213/L214 等价性能重构、L215 ST 排除 + margin 三所守卫、L215b/c/d 派生标记与空源守卫、L216 dc_index 字段口径、L217/L217b index_member_all、L218 三数据集字段口径、L219 fut_settle_latest。
+- **L0 边界**：未签任何 go-live；H4 签字仍待 H4 本人；tushare 授权 0/3（红线①）仍属 owner；`dwd_research_fund_nav`/`dwd_research_fut_settle` 当前 0 行，是否补拉列入 H4/owner 决策。
