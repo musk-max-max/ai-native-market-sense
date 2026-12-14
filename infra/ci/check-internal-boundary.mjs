@@ -6,6 +6,8 @@
 //   1) `@market-sense/api-client/internal/*` 只允许 `web/console/**`（A8 中后台）import；
 //      `web/h5/**`、`services/**`、`packages/**`（`packages/api-client` 自身除外）、
 //      `jobs/**` 等任何其他代码出现该 import 即红（含相对路径钻进 src/internal 的绕过）。
+//      `services/approval/**`、`services/config/**` 作为内部域实现自身，允许 `import type`
+//      做编译期契约对齐（type-only 被擦除、不产生运行时访问）；运行时 import 仍判越界。
 //   2) 面客入口 `packages/api-client/src/index.ts` 的 `ApiPaths` 不得包含 config/approval 的 paths：
 //      公开 generated/* 里不得出现内部域 path key，ApiPaths 只由 market/fundamental/watchlist 组成。
 //
@@ -17,6 +19,7 @@ import path from 'node:path';
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const SCAN_ROOTS = ['web', 'services', 'packages', 'jobs'];
 const ALLOWED_PREFIXES = ['web/console/', 'packages/api-client/'];
+const TYPE_ONLY_ALLOWED_PREFIXES = ['services/approval/', 'services/config/'];
 const CODE_EXT = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.vue', '.svelte']);
 const SKIP_DIRS = new Set([
   'node_modules',
@@ -74,6 +77,29 @@ export function internalSpecifiers(text) {
 /** 相对仓库根的路径是否允许 import internal 入口。 */
 export function isAllowedImporter(relPath) {
   return ALLOWED_PREFIXES.some((p) => relPath.startsWith(p));
+}
+
+/** 相对仓库根的路径是否允许 type-only 引用内部类型做编译期契约对齐。 */
+export function isTypeOnlyAllowedImporter(relPath) {
+  return TYPE_ONLY_ALLOWED_PREFIXES.some((p) => relPath.startsWith(p));
+}
+
+const TYPE_ONLY_DECL_RE = /(?:^|\n)\s*(?:import|export)\s+type\b[^;]*?from\s+['"][^'"]+['"]\s*;?/g;
+const INLINE_IMPORT_RE = /(?:^|\n)\s*import\s*\{([^}]*)\}\s*from\s*['"][^'"]+['"]\s*;?/g;
+
+/** 去掉 type-only import/export 声明，只保留会产生运行时访问的代码。 */
+export function stripTypeOnlyImports(text) {
+  let out = text.replace(TYPE_ONLY_DECL_RE, '\n');
+  out = out.replace(INLINE_IMPORT_RE, (m, names) => {
+    const items = names.split(',').map((s) => s.trim()).filter(Boolean);
+    return items.length > 0 && items.every((s) => /^type\s+/.test(s)) ? '\n' : m;
+  });
+  return out;
+}
+
+/** 只返回运行时内部入口 specifier（type-only 引用不计）。 */
+export function runtimeInternalSpecifiers(text) {
+  return internalSpecifiers(stripTypeOnlyImports(text));
 }
 
 /** 解析 OpenAPI yaml 的 paths 键（忽略缩进外的其他键）。仅覆盖本仓 6 域契约的简单格式。 */
@@ -139,7 +165,12 @@ function runMain() {
       const text = readFileSync(abs, 'utf8');
       const specs = internalSpecifiers(text);
       if (specs.length > 0 && !isAllowedImporter(rel)) {
-        violations.push({ rel, specs });
+        const runtimeSpecs = runtimeInternalSpecifiers(text);
+        if (isTypeOnlyAllowedImporter(rel) && runtimeSpecs.length === 0) {
+          // 内部域实现自身仅做 type-only 编译期契约对齐：无运行时访问，放行。
+          continue;
+        }
+        violations.push({ rel, specs: runtimeSpecs.length > 0 ? runtimeSpecs : specs });
       }
     }
   }
@@ -199,7 +230,10 @@ function runMain() {
   }
   for (const f of failures) console.error(`✗ ${f}`);
   console.error(
-    '\n内部域（config/approval）只能由 web/console 经 @market-sense/api-client/internal/* 访问。',
+    '\n内部域（config/approval）只能由 web/console 经 @market-sense/api-client/internal/* 访问；',
+  );
+  console.error(
+    '内部域实现自身（services/approval、services/config）仅允许 import type 做编译期契约对齐。',
   );
   return 1;
 }
@@ -228,6 +262,32 @@ function runSelfTest() {
   t('services 不允许', !isAllowedImporter('services/api/src/internal.ts'));
   t('packages 其他包不允许', !isAllowedImporter('packages/shared/src/internal.ts'));
   t('api-client 自身允许', isAllowedImporter('packages/api-client/src/internal/config.ts'));
+  t(
+    'services/approval 的 type-only 内部类型引用视为编译期对齐',
+    isTypeOnlyAllowedImporter('services/approval/src/domain/types.ts') &&
+      runtimeInternalSpecifiers(
+        `import type { components as A } from '../../../../packages/api-client/src/internal/approval.js';`,
+      ).length === 0,
+  );
+  t(
+    'services/approval 的运行时内部 import 仍判越界',
+    runtimeInternalSpecifiers(
+      `import { getConfig } from '../../../../packages/api-client/src/internal/config.js';`,
+    ).length === 1,
+  );
+  t(
+    'inline type-only import 同样视为编译期对齐',
+    runtimeInternalSpecifiers(
+      `import { type X, type Y } from '@market-sense/api-client/internal/approval';`,
+    ).length === 0,
+  );
+  t(
+    '混合 inline import 仍判越界',
+    runtimeInternalSpecifiers(
+      `import { type X, getConfig } from '@market-sense/api-client/internal/config';`,
+    ).length === 1,
+  );
+  t('web/h5 的 type-only import 仍不允许', !isTypeOnlyAllowedImporter('web/h5/src/x.ts'));
 
   const yaml = [
     'paths:',
