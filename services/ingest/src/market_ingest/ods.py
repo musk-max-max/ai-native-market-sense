@@ -49,6 +49,8 @@ _DAILY_RESEARCH_ENDPOINTS: frozenset[str] = frozenset(
         "dc_index",
         # L218：融资融券明细（个股 × 交易日，行内有 trade_date）。
         "margin_detail",
+        # L220：期货结算参数（合约 × 交易日，行内有 trade_date）。
+        "fut_settle",
     }
 )
 
@@ -82,6 +84,9 @@ RESEARCH_ENDPOINTS: tuple[str, ...] = (
     "pledge_stat",
     "stk_holdernumber",
     "margin_detail",
+    # L220：公募基金净值（无 trade_date，按 nav_date 映射为 announced_at）与期货结算参数。
+    "fund_nav",
+    "fut_settle",
 )
 
 #: endpoint -> schema（与 A2 loader 的 ENDPOINT_SCHEMAS 保持一致）。
@@ -297,6 +302,9 @@ def research_rows(rows: Sequence[Mapping[str, Any]], *, endpoint: str) -> list[d
     elif endpoint in ("pledge_stat", "stk_holdernumber"):
         # L218：时点研究数据集（行内无 trade_date；announced_at 由适配层保证非空）。
         required = ("instrument_id", "announced_at")
+    elif endpoint == "fund_nav":
+        # L220：基金净值无 trade_date；announced_at 存净值日 nav_date（业务净值日）。
+        required = ("fund_code", "announced_at")
     else:
         required = ("instrument_id",)
     out: list[dict[str, Any]] = []
@@ -314,9 +322,17 @@ def research_rows(rows: Sequence[Mapping[str, Any]], *, endpoint: str) -> list[d
         out.sort(
             key=lambda row: (
                 str(row["trade_date"]),
-                str(row.get("instrument_id") or row.get("exchange") or ""),
+                str(
+                    row.get("instrument_id")
+                    or row.get("exchange")
+                    or row.get("futures_code")
+                    or row.get("board_code")
+                    or ""
+                ),
             )
         )
+    elif endpoint == "fund_nav":
+        out.sort(key=lambda row: (str(row["announced_at"]), str(row["fund_code"])))
     elif endpoint in _PERIOD_RESEARCH_ENDPOINTS:
         out.sort(key=lambda row: (str(row["instrument_id"]), str(row["report_end_date"])))
     elif endpoint == "index_classify":

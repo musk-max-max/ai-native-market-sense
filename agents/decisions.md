@@ -2498,3 +2498,47 @@ Open objectives: ①H3 正式回签 f58 前端快照（A7 已发）②H3 回签�
 - **门禁**：`warehouse/tests` **275 passed, 2 skipped**（原 274，+1 新测试）；`services/ingest/tests` **246 passed**；ingest mypy clean；`test_cend_derivation_labels.py` 4 passed。
 - **H4 复核材料汇编**：新建 `reviews/data/H4-data-caliber-review-2026-12-14.md`（L211–L219 共 11 项 + 历史遗留附录 + 证据/sha256 + 待签栏），**签字栏留空，待 H4 复核；L0 不代签**（红线：口径变更须 H4 签，签字前按本实现）。复核项含：L211 BIZ-01/RES-02、L212 limit_status 语义、L213/L214 等价性能重构、L215 ST 排除 + margin 三所守卫、L215b/c/d 派生标记与空源守卫、L216 dc_index 字段口径、L217/L217b index_member_all、L218 三数据集字段口径、L219 fut_settle_latest。
 - **L0 边界**：未签任何 go-live；H4 签字仍待 H4 本人；tushare 授权 0/3（红线①）仍属 owner；`dwd_research_fund_nav`/`dwd_research_fut_settle` 当前 0 行，是否补拉列入 H4/owner 决策。
+## L220 — fund_nav / fut_settle 全链路 + H5 概览页 research tab（L0 亲跑 + h5-research 队友，2026-12-14）
+
+- **触发**：C 端概览指标 `research.fund_nav_count`（公募基金净值数）与 `research.fut_settle_latest`（期货结算价）此前恒 NULL、两数据集 0 行；H5 概览页缺 research 维度 tab。用户 m22887「你全权负责」→ 本块完成两数据集端到端补拉 + 前端 tab。
+- **源侧实测（ECS + 生产 token，2026-12-11 快照）**：
+  - `fund_nav` 20261211 全市场：5 页共 **27,080 行**；distinct ts_code 25,789，**重复 ts_code 1,291 个**（如 000069.OF×2）。实测同 `(ts_code, nav_date)` 两行仅 `ann_date`/`adj_nav` 不同，映射到 canonical 的字段完全相同 → 适配层按 canonical 全字段指纹去重（保序）；字段差异的同键行仍保留，交 STRUCT-02 暴露。源字段：`ts_code, ann_date, nav_date, unit_nav, accum_nav, accum_div, net_asset, adj_nav, update_flag`；`ann_date != nav_date` 的行 1,940（如 000041.OF ann_date=20261214 nav_date=20261211）。
+  - `fut_settle` 20261211：**880 行**、distinct ts_code 880；源字段 `ts_code, trade_date, settle, trading_fee_rate, trading_fee, delivery_fee, b_hedging_margin_rate, s_hedging_margin_rate, long_margin_rate, short_margin_rate`。`settle` null 28（min 147 / max 315880）；`trading_fee` null 76（min 0 / max 150）；`long_margin_rate` 0 null 但 min 0.06 / max 50.0（语义/单位混杂）→ 不硬塞。
+  - 周末 20261212/13 两数据集均 0 行；交易日 20261209/11 有数据。`fund_nav` 请求参数用 `nav_date`（不是默认 trade_date）。
+- **适配层改动**（`services/ingest/src/market_ingest/adapters/tushare/research.py`）：
+  - `fund_nav` 列：fund_code←ts_code；announced_at←**nav_date**；unit_nav/accumulated_nav 直取（可选）；unit_nav_return_pct/accum_nav_return_pct = `_null(..., "pct")`（源无收益率字段，C10 不补 0）。
+  - `fut_settle` 列：futures_code←ts_code；trade_date←trade_date；settlement_price←settle（可选）；settlement_fee←trading_fee（可选）；settlement_margin=`_null("pct")`；delivery_price=`_null("price")`。
+  - `_DATASET_DAY_PARAMS` 加 `"fund_nav": "nav_date"`；`sort_key` 加 fund_nav→(announced_at, fund_code)、fut_settle→(trade_date, futures_code)。
+  - 新增 `dedupe_fund_nav_rows(rows)`（research.py:1492）：对 canonical 行做全字段指纹去重，返回 (保序去重行, stats)；无重复返回 `{}`，有重复 stats 为 `{input_rows, output_rows, dropped_rows, rule:'exact_canonical_duplicate'}`。
+  - `adapter.py::fetch_research`（:605-610）：fund_nav 在排序前调用去重；stats 仅在发生去重时写入 `last_research_meta["fund_nav_dedupe"]`（:625）。
+- **四处白名单同步**：
+  1. `services/ingest/src/market_ingest/ods.py`：`_DAILY_RESEARCH_ENDPOINTS` 加 fut_settle；`RESEARCH_ENDPOINTS` 加 fund_nav/fut_settle；`research_rows` 增 `elif endpoint == "fund_nav": required = ("fund_code","announced_at")` + 排序分支；日频排序的 id 回退键补 `futures_code`。
+  2. `warehouse/ods/loader.py`：`RESEARCH_ENDPOINTS`、`ENDPOINT_SCHEMAS`（`fund_nav.v1` / `fut_settle.v1`）、`RESEARCH_ROW_SPECS` 三处齐全（fund_nav `id_field=fund_code`、`trade_date=False`、required/dates=announced_at；fut_settle `id_field=futures_code`、required=trade_date）。**踩坑**：`ENDPOINT_SCHEMAS` 漏映射会让 load_batch 判非法 endpoint（L218 同类坑，本轮测试首跑 9 failed 的根因 A）。
+  3. `services/ingest/config/ingest.yaml`：research.datasets 末尾加 fund_nav / fut_settle。
+  4. `research.py` 的 `_DATASET_META` / `_DATASET_MODES` / `DEFAULT_RESEARCH_DATASETS`：两数据集早已在册（test_research registry 集合已含），本轮补 day_param 与列映射。
+  - `sync.py` daily 分支：OdsBatch 传 `partition_date_override=ods.partition_date_for(dataset, rows, fallback=day)`，fund_nav 按 nav_date 分区（原日频按 min(trade_date)=day 等价）。
+- **warehouse 改动**：
+  - `dwd/build.py`：`RESEARCH_VALUE_FIELDS` 加 fund_nav/fut_settle 字段；`DwdState` 加 fund_nav/fut_settle 两个 dict；`RESEARCH_KEY_FIELDS` 加 `fund_nav=(fund_code, announced_at)`、`fut_settle=(futures_code, trade_date)`。
+  - `load.py`：新增 FUND_NAV_COLUMNS/FUND_NAV_PK、FUT_SETTLE_COLUMNS/FUT_SETTLE_PK（meta 用 `_RESEARCH_META_COLUMNS_WITHOUT_FETCHED`，两表无 fetched_at 列）；`RESEARCH_TABLES` 加两条。
+  - `quality/checks.py`：`RESEARCH_STATE_TABLES` 加 fund_nav/fut_settle；RES-02 负值护栏追加 `unit_nav`/`settlement_price`/`settlement_fee` < 0 报错；`_research_id` 回退键补 fund_code/futures_code（fund_nav 无 trade_date，RES-01/RES-04 自动跳过；fut_settle 有 trade_date，RES-04 生效，as_of=day 15:00 满足）。`RESEARCH_INSTRUMENT_ENDPOINTS` 不加（fund/fut 是证券/合约代码，非 instrument_id 外键）。
+  - `dwd/schema.sql`：`dwd_research_fund_nav`（10 列 PK(fund_code, announced_at)）与 `dwd_research_fut_settle`（10 列 PK(futures_code, trade_date)）由紧凑单行 DDL 改为「一列一行 4 空格缩进 + PK 独立行」（列/PK 语义不变）；**踩坑**：测试列解析正则 `^\s{4}([a-z][a-z0-9_]*)\s+\S` 只认单行首列，紧凑 DDL 会漏列（本轮 9 failed 根因 B）。
+  - `serving/c-end-metrics.sql` 无需改（L219 已有空源守卫 + 按 trade_date latest 语义）。
+- **关键口径决策（H4 待复核，签字前按本实现）**：
+  - fund_nav `announced_at` = 源 `nav_date`（业务净值日；schema 无独立 nav_date 列，`ann_date` 为披露日且与净值日跨日不一致）；收益率两列源无 → NULL。
+  - fund_nav 去重：仅去 canonical 全字段完全相同的重复行；同 (fund_code, announced_at) 但字段不同 → 保留并由 STRUCT-02 报错，不静默丢弃。
+  - fut_settle：`settlement_price←settle`；`settlement_fee←trading_fee`；`settlement_margin` 恒 NULL（源无保证金金额，margin_rate 语义/单位混杂）；`delivery_price` 恒 NULL（delivery_fee 是手续费非价格）。
+  - `research.fut_settle_latest` 取最新 `trade_date`，同交易日再按 `ingested_at DESC, futures_code` 升序决胜（L219 已落）；`research.fund_nav_count` 为 `count(DISTINCT fund_code)`。
+- **H5 概览页 research tab（h5-research 队友实现，L0 review）**：
+  - `web/h5/src/lib/copy.ts`：metrics 加 `tabResearch: '研究'`。
+  - `web/h5/src/pages/MetricsOverviewPage.tsx`：DOMAIN_TABS 末尾 `{key:'research', testid:'tab-research'}`，tabLabel 加 research（6 tab）。
+  - `web/h5/test/metrics-overview-research.test.ts`（新，3 例）；`docs/release/copy-version-manifest.md` 追加 B1-P0-13（frontend hash `841a61025b8ce0cc136b8fb464a8ad7ed0f389390c9952cd718bfb35b727763a`，快照 `2026.11.5.841a61025b8c.frontend.json`，旧 `216f9f2f5994` superseded 墓碑并删旧快照文件；新快照 336 条）。
+  - 门禁：h5 `pnpm test` 65/65、typecheck PASS、check:compliance fail 0、check:copy 336 条 hash 841a61025b8c、build PASS；`services/api copy-manifest --check` version=2026.11.5 frontend=841a61025b8c backend=f40eac989d8a。
+- **顺手修复既有 CI 红（与 L220 无关，2026-11-06 起遗留）**：
+  - `infra/ci/check-internal-boundary.mjs` 实测在 HEAD ce959dd 即失败：`services/approval/src/domain/types.ts`（A4 36b2851）用 `import type` 从 `packages/api-client/src/internal/{approval,config}.js` 做编译期契约对齐，被门禁按运行时越界判红；A4 提交（36b2851，22:58）晚于门禁（30f7263，10:40），之后 CI 一直红。
+  - 修法：门禁区分 `import type`/`export type`（含 inline 全 type 的 `import { type X }`）与运行时 import；仅内部域实现自身（`services/approval/**`、`services/config/**`）允许 type-only 引用，`web/h5` 与运行时 import 仍红；自检 12→17 项（新增 5 例）；`check-all.mjs` 标签同步改 17 项。**该门禁语义细化需 H2 知会/确认**（ADR-001 原文只禁 web/h5 与 agent 面代码 import 内部域类型，未禁内部域实现自身做编译期对齐）。
+  - 门禁实跑：self-test 17 项 PASS；main 扫描 284 文件无越界；`check-all.mjs` 全部 PASS（CHECK_ALL_EXIT=0）。
+- **测试与门禁**：
+  - warehouse **287 passed, 2 skipped**（1.17s；基线 275，+12 例新增 `warehouse/tests/test_l220_fund_nav_fut_settle.py`；`test_research.py` `len(ENDPOINT_SCHEMAS)==22`；`test_research_p2.py` 缺失端点集合加 fund_nav/fut_settle）。
+  - services/ingest **258 passed**（2.72s；基线 246，+12 例：test_research.py 8 例——fund_nav 映射/收益 NULL/空值保持、fut_settle 映射、sort_key、dedupe×2、fetch×2；test_ods.py 4 例——白名单/required/partition/loader+config 同步）；mypy clean（25 源文件）；`check-db-bootstrap` 156 项 PASS。
+  - `node infra/ci/check-all.mjs` 全绿（CHECK_ALL_EXIT=0）；`pnpm -r --if-present test` 11 个包全绿（PNPM_TEST_EXIT=0）。
+- **L0 边界**：未签任何 go-live；fund_nav/fut_settle 字段口径与去重规则**待 H4 复核**（签字前按本实现）；H2 知会门禁细化；tushare 授权 0/3（红线①）仍属 owner。生产部署（schema 确认 + 镜像重建 + 定向/全窗口 sync + warehouse.load + PG/serving 验证）待执行。

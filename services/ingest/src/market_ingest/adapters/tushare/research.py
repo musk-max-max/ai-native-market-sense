@@ -587,12 +587,14 @@ _COLUMNS: dict[str, tuple[ColumnSpec, ...]] = {
         _c("city", "city", "text", required=False),
     ),
     "fund_nav": (
+        # L220：源只给 unit_nav/accum_nav，无收益率字段 → 两收益列恒 NULL（C10 不补，H4 待复核）。
+        # announced_at 存净值日 nav_date（业务净值日）；ann_date 与 nav_date 语义不同且跨日冲突，见 L220。
         _c("fund_code", "ts_code", "text"),
         _c("announced_at", "nav_date", "date_yyyymmdd"),
         _c("unit_nav", "unit_nav", "decimal", required=False),
         _c("accumulated_nav", "accum_nav", "decimal", required=False),
-        _c("unit_nav_return_pct", "unit_nav_return", "pct", required=False),
-        _c("accum_nav_return_pct", "accum_nav_return", "pct", required=False),
+        _null("unit_nav_return_pct", "pct"),
+        _null("accum_nav_return_pct", "pct"),
     ),
     "fund_daily": (
         _c("fund_code", "ts_code", "text"),
@@ -660,12 +662,15 @@ _COLUMNS: dict[str, tuple[ColumnSpec, ...]] = {
         _c("change", "vol_chg", "volume_lots", required=False),
     ),
     "fut_settle": (
+        # L220：源实测字段 settle/trading_fee_rate/trading_fee/delivery_fee/*_margin_rate。
+        # settlement_price←settle；settlement_fee←trading_fee；源无保证金金额（margin_rate 语义/单位混杂
+        # 0.06~50 且不含本金）→ settlement_margin 恒 NULL；delivery_fee 是手续费非价格 → delivery_price 恒 NULL。
         _c("futures_code", "ts_code", "text"),
         _c("trade_date", "trade_date", "date"),
-        _c("settlement_price", "settle_price", "price", required=False),
-        _c("settlement_margin", "settle_margin", "pct", required=False),
-        _c("settlement_fee", "settle_fee", "decimal", required=False),
-        _c("delivery_price", "delivery_price", "price", required=False),
+        _c("settlement_price", "settle", "price", required=False),
+        _null("settlement_margin", "pct"),
+        _c("settlement_fee", "trading_fee", "decimal", required=False),
+        _null("delivery_price", "price"),
     ),
     "opt_basic": (
         _c("option_code", "ts_code", "text"),
@@ -857,6 +862,8 @@ _DATASET_BATCH_PARAMS: dict[str, tuple[Mapping[str, str], ...]] = {
 _DATASET_DAY_PARAMS: dict[str, str] = {
     "pledge_stat": "end_date",
     "stk_holdernumber": "end_date",
+    # L220：公募基金净值按净值日 nav_date 取切面（源 ann_date 为公告日，非净值日）。
+    "fund_nav": "nav_date",
 }
 
 
@@ -1478,6 +1485,32 @@ def dedupe_period_rows(
     }
     return out, stats
 
+#: L220：fund_nav 同 (ts_code, nav_date) 在源侧可能返回多行（实测差异仅在 ann_date/adj_nav，
+#: 映射后 canonical 完全相同）。DWD 主键 (fund_code, announced_at=nav_date) 不接受同键多行，
+#: 因此适配层对「canonical 全字段完全相同」的重复行去重；字段有差异的同键行保留，
+#: 交由 warehouse build 判 STRUCT-02 暴露（不静默择一）。
+def dedupe_fund_nav_rows(
+    rows: Sequence[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """fund_nav canonical 完全重复去重（保序返回 + 审计统计；无重复时统计为空字典）。"""
+    seen: set[str] = set()
+    out: list[dict[str, Any]] = []
+    for row in rows:
+        fingerprint = _period_row_fingerprint(row)
+        if fingerprint in seen:
+            continue
+        seen.add(fingerprint)
+        out.append(row)
+    if len(out) == len(rows):
+        return out, {}
+    return out, {
+        "input_rows": len(rows),
+        "output_rows": len(out),
+        "dropped_rows": len(rows) - len(out),
+        "rule": "exact_canonical_duplicate",
+    }
+
+
 def sort_key(dataset: str, row: Mapping[str, Any]) -> tuple[str, ...]:
     """同一批次内的稳定顺序（按数据集主键，缺省回退全字段）。"""
     spec = RESEARCH_DATASETS.get(dataset)
@@ -1494,6 +1527,18 @@ def sort_key(dataset: str, row: Mapping[str, Any]) -> tuple[str, ...]:
                 str(row.get("instrument_id") or ""),
                 str(row.get("l3_code") or ""),
                 str(row.get("in_date") or ""),
+            )
+        if dataset == "fund_nav":
+            # L220：基金净值按净值日 + 基金代码排序（PK (fund_code, announced_at)）。
+            return (
+                str(row.get("announced_at") or ""),
+                str(row.get("fund_code") or ""),
+            )
+        if dataset == "fut_settle":
+            # L220：期货结算参数按交易日 + 合约代码排序（PK (futures_code, trade_date)）。
+            return (
+                str(row.get("trade_date") or ""),
+                str(row.get("futures_code") or ""),
             )
         if dataset in ("pledge_stat", "stk_holdernumber"):
             # 无 trade_date 的研究数据集：按业务日期 + 标的排序（L218）。

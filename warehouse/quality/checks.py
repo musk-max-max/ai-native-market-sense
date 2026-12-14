@@ -648,11 +648,22 @@ RESEARCH_STATE_TABLES: tuple[str, ...] = (
     "pledge_stat",
     "margin_detail",
     "stk_holdernumber",
+    # L220：公募基金净值 / 期货结算参数（fund_nav 无 trade_date → RES-01/RES-04 自动跳过；
+    # fut_settle 有 trade_date → 参与 RES-01/RES-04；两者均不参与 RES-03 外键）。
+    "fund_nav",
+    "fut_settle",
 )
 
 
 def _research_id(row: dict[str, Any]) -> str:
-    return str(row.get("instrument_id") or row.get("exchange") or "")
+    return str(
+        row.get("instrument_id")
+        or row.get("exchange")
+        or row.get("fund_code")
+        or row.get("futures_code")
+        or row.get("board_code")
+        or ""
+    )
 
 
 def _check_research(c: _Collector, state: DwdState) -> None:
@@ -708,6 +719,14 @@ def _check_research_row(
         if key in RESEARCH_SIGNED_FIELDS:
             continue
         if any(token in key for token in ("amount", "volume", "balance", "shares", "market_value")):
+            if value < 0:
+                c.flag("RES-02", iid, td, f"{endpoint}.{key}={value} 为负")
+        # L220：基金单位净值 / 期货结算价与手续费非负（字段名不含既有金额/量 token）。
+        if endpoint in ("fund_nav", "fut_settle") and key in (
+            "unit_nav",
+            "settlement_price",
+            "settlement_fee",
+        ):
             if value < 0:
                 c.flag("RES-02", iid, td, f"{endpoint}.{key}={value} 为负")
 

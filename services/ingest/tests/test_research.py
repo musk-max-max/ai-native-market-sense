@@ -1691,3 +1691,143 @@ def test_sync_research_blocks_unknown_conflict_atomically(tmp_path: Path) -> Non
     assert len(mf.read_events(audit_root)) == 1
     assert storage.get_checkpoint("stk_limit", "market") is None
     storage.close()
+
+
+# ---------------------------------------------------------------------------
+# L220：fund_nav / fut_settle 映射 + 去重 + 日切面参数
+# ---------------------------------------------------------------------------
+
+
+def fund_nav_row(ts_code: str = "000001.OF", **overrides: object) -> dict[str, object]:
+    row: dict[str, object] = {
+        "ts_code": ts_code,
+        "ann_date": "20240103",
+        "nav_date": "20240102",
+        "unit_nav": "1.2345",
+        "accum_nav": "3.4567",
+        "accum_div": "0.5",
+        "net_asset": "123456.78",
+        "adj_nav": "1.2345",
+        "update_flag": "1",
+    }
+    row.update(overrides)
+    return row
+
+
+def fut_settle_row(ts_code: str = "IF2401.CFE", **overrides: object) -> dict[str, object]:
+    row: dict[str, object] = {
+        "ts_code": ts_code,
+        "trade_date": "20240102",
+        "settle": "4123.4",
+        "trading_fee_rate": "0.000023",
+        "trading_fee": "0.23",
+        "delivery_fee": "0",
+        "b_hedging_margin_rate": "0.08",
+        "s_hedging_margin_rate": "0.08",
+        "long_margin_rate": "12.0",
+        "short_margin_rate": "12.0",
+    }
+    row.update(overrides)
+    return row
+
+
+def test_map_fund_nav_uses_nav_date_and_nulls_absent_returns() -> None:
+    canonical = research.map_row("fund_nav", fund_nav_row())
+    assert canonical == {
+        "fund_code": "000001.OF",
+        "announced_at": "2024-01-02",  # nav_date（净值日），非 ann_date
+        "unit_nav": "1.2345",
+        "accumulated_nav": "3.4567",
+        "unit_nav_return_pct": None,
+        "accum_nav_return_pct": None,
+    }
+
+
+def test_map_fund_nav_null_nav_values_stay_null() -> None:
+    row = fund_nav_row()
+    row["unit_nav"] = None
+    row["accum_nav"] = None
+    canonical = research.map_row("fund_nav", row)
+    assert canonical["unit_nav"] is None
+    assert canonical["accumulated_nav"] is None
+
+
+def test_map_fut_settle_maps_settle_and_fee_and_nulls_margin_delivery() -> None:
+    canonical = research.map_row("fut_settle", fut_settle_row())
+    assert canonical == {
+        "futures_code": "IF2401.CFE",
+        "trade_date": "2024-01-02",
+        "settlement_price": "4123.4",
+        "settlement_margin": None,
+        "settlement_fee": "0.23",
+        "delivery_price": None,
+    }
+
+
+def test_sort_key_uses_business_keys_for_l220_datasets() -> None:
+    assert research.sort_key(
+        "fund_nav", {"announced_at": "2024-01-02", "fund_code": "000001.OF"}
+    ) == ("2024-01-02", "000001.OF")
+    assert research.sort_key(
+        "fut_settle", {"trade_date": "2024-01-02", "futures_code": "IF2401.CFE"}
+    ) == ("2024-01-02", "IF2401.CFE")
+
+
+def test_dedupe_fund_nav_rows_drops_exact_canonical_duplicates() -> None:
+    # 源同 (ts_code, nav_date) 两行仅 ann_date/adj_nav 不同 → 映射后 canonical 完全相同。
+    first = research.map_row("fund_nav", fund_nav_row())
+    second = research.map_row("fund_nav", fund_nav_row(ann_date="20240104", adj_nav="9.9999"))
+    other = research.map_row("fund_nav", fund_nav_row(ts_code="000002.OF"))
+    out, stats = research.dedupe_fund_nav_rows([first, second, other])
+    assert [item["fund_code"] for item in out] == ["000001.OF", "000002.OF"]
+    assert stats == {
+        "input_rows": 3,
+        "output_rows": 2,
+        "dropped_rows": 1,
+        "rule": "exact_canonical_duplicate",
+    }
+    same, empty = research.dedupe_fund_nav_rows([first, other])
+    assert same == [first, other]
+    assert empty == {}
+
+
+def test_dedupe_fund_nav_rows_keeps_conflicting_same_key_rows() -> None:
+    # 映射后字段有差异的同键行不得静默折叠，保留交 warehouse build 判 STRUCT-02。
+    a = research.map_row("fund_nav", fund_nav_row())
+    b = research.map_row("fund_nav", fund_nav_row(unit_nav="9.9999"))
+    out, stats = research.dedupe_fund_nav_rows([a, b])
+    assert len(out) == 2
+    assert stats == {}
+
+
+def test_fetch_research_fund_nav_uses_nav_date_param_and_dedupes() -> None:
+    adapter, guard, _ = _adapter(
+        [
+            entry(
+                "fund_nav",
+                {"nav_date": "20240102", "offset": 0, "limit": 6000},
+                [
+                    fund_nav_row(),
+                    fund_nav_row(ann_date="20240104", adj_nav="9.9999"),
+                    fund_nav_row(ts_code="000002.OF", unit_nav="2.5000"),
+                ],
+            )
+        ]
+    )
+    rows = adapter.fetch_research("fund_nav", date(2024, 1, 2))
+    assert [row["fund_code"] for row in rows] == ["000001.OF", "000002.OF"]
+    stats = adapter.last_research_meta["fund_nav"]["fund_nav_dedupe"]
+    assert stats["input_rows"] == 3
+    assert stats["output_rows"] == 2
+    assert stats["dropped_rows"] == 1
+    assert guard.run_calls == 1
+
+
+def test_fetch_research_fut_settle_uses_trade_date_param() -> None:
+    adapter, guard, _ = _adapter([research_entry("fut_settle", DAY1, [fut_settle_row()])])
+    rows = adapter.fetch_research("fut_settle", DAY1)
+    assert [row["futures_code"] for row in rows] == ["IF2401.CFE"]
+    assert rows[0]["settlement_price"] == "4123.4"
+    assert rows[0]["settlement_margin"] is None
+    assert guard.run_calls == 1
+

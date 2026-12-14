@@ -602,6 +602,12 @@ class TushareAdapter:
             # （ann_date/update_flag 不同）→ DWD 主键 (instrument_id, report_period) 冲突，
             # warehouse build 判 STRUCT-02 拒库。折叠语义=取最新披露，统计进审计元数据。
             rows, period_dedupe = research.dedupe_period_rows(dataset, rows)
+        fund_nav_dedupe: dict[str, Any] = {}
+        if dataset == "fund_nav":
+            # L220：源同 (ts_code, nav_date) 返回多行（实测仅 ann_date/adj_nav 不同，映射后
+            # canonical 完全相同）→ 只对 canonical 全字段重复去重；字段有差异的同键行保留交
+            # warehouse build 判 STRUCT-02。统计进审计元数据，不静默丢弃。
+            rows, fund_nav_dedupe = research.dedupe_fund_nav_rows(rows)
         self.last_research_meta[dataset] = {
             "mode": spec.mode,
             "snapshot_date": (trade_date or self._clock().date()).isoformat()
@@ -616,6 +622,7 @@ class TushareAdapter:
             else "full_history",
             "provisional": spec.provisional,
             **({"period_dedupe": period_dedupe} if period_dedupe else {}),
+            **({"fund_nav_dedupe": fund_nav_dedupe} if fund_nav_dedupe else {}),
         }
         rows.sort(key=lambda canonical: research.sort_key(dataset, canonical))
         return rows

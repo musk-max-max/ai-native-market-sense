@@ -750,11 +750,17 @@ CREATE TABLE IF NOT EXISTS dwd_research_fund_company (
 );
 
 CREATE TABLE IF NOT EXISTS dwd_research_fund_nav (
-    fund_code text NOT NULL, announced_at date NOT NULL,
-    unit_nav numeric(18,6), accumulated_nav numeric(18,6),
-    unit_nav_return_pct numeric(10,4), accum_nav_return_pct numeric(10,4),
-    source text NOT NULL, as_of timestamptz NOT NULL, batch_id text NOT NULL,
-    ingested_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (fund_code, announced_at)
+    fund_code text NOT NULL,
+    announced_at date NOT NULL,
+    unit_nav numeric(18,6),
+    accumulated_nav numeric(18,6),
+    unit_nav_return_pct numeric(10,4),
+    accum_nav_return_pct numeric(10,4),
+    source text NOT NULL,
+    as_of timestamptz NOT NULL,
+    batch_id text NOT NULL,
+    ingested_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (fund_code, announced_at)
 );
 
 CREATE TABLE IF NOT EXISTS dwd_research_fund_div (
@@ -803,11 +809,17 @@ CREATE TABLE IF NOT EXISTS dwd_research_fut_wsr (
 );
 
 CREATE TABLE IF NOT EXISTS dwd_research_fut_settle (
-    futures_code text NOT NULL, trade_date date NOT NULL,
-    settlement_price numeric(18,4), settlement_margin numeric(10,4),
-    settlement_fee numeric(18,6), delivery_price numeric(18,4),
-    source text NOT NULL, as_of timestamptz NOT NULL, batch_id text NOT NULL,
-    ingested_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (futures_code, trade_date)
+    futures_code text NOT NULL,
+    trade_date date NOT NULL,
+    settlement_price numeric(18,4),
+    settlement_margin numeric(10,4),
+    settlement_fee numeric(18,6),
+    delivery_price numeric(18,4),
+    source text NOT NULL,
+    as_of timestamptz NOT NULL,
+    batch_id text NOT NULL,
+    ingested_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (futures_code, trade_date)
 );
 
 CREATE TABLE IF NOT EXISTS dwd_research_opt_basic (

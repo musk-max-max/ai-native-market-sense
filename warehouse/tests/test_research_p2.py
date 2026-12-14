@@ -245,6 +245,7 @@ def test_reads_a1_smoke_root_with_all_research_endpoints():
     # L210：income 由 ingest 的 *_vip period 端点产出，A1 的 research-ods-smoke 样本根尚未含它；
     # L216：dc_index 同理（板块行情消费方 2026-12-14 才补，样本根未重新生成）；
     # L218：pledge_stat / stk_holdernumber / margin_detail 同理（C 端消费方 2026-12-14 才补）。
+    # L220：fund_nav / fut_settle 同理（C 端 research 指标消费方 2026-12-14 才补）。
     # 故这里断言「是研究端点的子集，且 smoke 根里除这些新端点外的研究端点齐全」。
     assert endpoints <= set(RESEARCH_ENDPOINTS), endpoints - set(RESEARCH_ENDPOINTS)
     assert set(RESEARCH_ENDPOINTS) - endpoints == {
@@ -253,6 +254,8 @@ def test_reads_a1_smoke_root_with_all_research_endpoints():
         "pledge_stat",
         "stk_holdernumber",
         "margin_detail",
+        "fund_nav",
+        "fut_settle",
     }, (set(RESEARCH_ENDPOINTS) - endpoints)
     state = build_dwd(batches)
     assert state.unmodeled_research == set()

@@ -86,6 +86,13 @@ research:
     - margin_detail
     - pledge_stat
     - stk_holdernumber
+    # L220（2026-12-14）：C 端研究指标引用、适配层映射按源实测重写后接入的两数据集。
+    # fund_nav：公募基金净值（按 nav_date 取切面；源同日同基金多行仅 ann_date/adj_nav
+    #   不同 → 适配层 canonical 完全重复去重；announced_at←nav_date 业务净值日）；
+    # fut_settle：期货结算参数（按 trade_date 取切面；settlement_price←settle、
+    #   settlement_fee←trading_fee；保证金金额/交割价源无字段 → 恒 NULL）。
+    - fund_nav
+    - fut_settle
   # 指数日线基准（canonical EXCH:CODE；上游只读接口要求原始代码字段必填，按代码逐个取）。
   index_codes:
     - SSE:000001

@@ -1528,6 +1528,11 @@ def sync_research(
                                 ),
                                 rows=tuple(ods.research_rows(rows, endpoint=dataset)),
                                 rows_rejected=day_rejected,
+                                # L220：显式按业务日期分区（现有日频=行内 trade_date 最小值=day，等价；
+                                # fund_nav 行内无 trade_date，不传会落到 market_now() 运行日）。
+                                partition_date_override=ods.partition_date_for(
+                                    dataset, rows, fallback=day
+                                ),
                             ),
                         )
                         ods_batches += 1

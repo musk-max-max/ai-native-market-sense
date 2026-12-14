@@ -442,6 +442,33 @@ STK_HOLDERNUMBER_COLUMNS = (
 )
 STK_HOLDERNUMBER_PK = ("instrument_id", "announced_at", "report_end_date")
 
+#: L220：公募基金净值（源无收益率字段 → 两收益列恒 NULL；schema 无 fetched_at 列）。
+#: PK (fund_code, announced_at=nav_date)；同 (ts_code, nav_date) 源侧多行由适配层
+#: canonical 完全重复去重后落库。
+FUND_NAV_COLUMNS = (
+    "fund_code",
+    "announced_at",
+    "unit_nav",
+    "accumulated_nav",
+    "unit_nav_return_pct",
+    "accum_nav_return_pct",
+    *_RESEARCH_META_COLUMNS_WITHOUT_FETCHED,
+)
+FUND_NAV_PK = ("fund_code", "announced_at")
+
+#: L220：期货结算参数（合约 × 交易日；settlement_margin/delivery_price 源无字段恒 NULL；
+#: schema 无 fetched_at 列）。
+FUT_SETTLE_COLUMNS = (
+    "futures_code",
+    "trade_date",
+    "settlement_price",
+    "settlement_margin",
+    "settlement_fee",
+    "delivery_price",
+    *_RESEARCH_META_COLUMNS_WITHOUT_FETCHED,
+)
+FUT_SETTLE_PK = ("futures_code", "trade_date")
+
 #: endpoint -> (表名, 列清单, PK, state 属性)。
 RESEARCH_TABLES: dict[str, tuple[str, tuple[str, ...], tuple[str, ...], str]] = {
     "daily_basic": ("dwd_daily_basic", DAILY_BASIC_COLUMNS, DAILY_BASIC_PK, "daily_basic"),
@@ -469,6 +496,9 @@ RESEARCH_TABLES: dict[str, tuple[str, tuple[str, ...], tuple[str, ...], str]] = 
         STK_HOLDERNUMBER_PK,
         "stk_holdernumber",
     ),
+    # L220：公募基金净值 / 期货结算参数（C 端 research 指标数据源）。
+    "fund_nav": ("dwd_research_fund_nav", FUND_NAV_COLUMNS, FUND_NAV_PK, "fund_nav"),
+    "fut_settle": ("dwd_research_fut_settle", FUT_SETTLE_COLUMNS, FUT_SETTLE_PK, "fut_settle"),
 }
 
 REVISION_COLUMNS = (

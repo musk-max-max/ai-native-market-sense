@@ -66,6 +66,9 @@ ENDPOINT_SCHEMAS: dict[str, str] = {
     "pledge_stat": "pledge_stat.v1",
     "margin_detail": "margin_detail.v1",
     "stk_holdernumber": "stk_holdernumber.v1",
+    # L220：C 端 research.fund_nav_count / fut_settle_latest 消费方。
+    "fund_nav": "fund_nav.v1",
+    "fut_settle": "fut_settle.v1",
 }
 
 BAR_FIELDS = ("instrument_id", "trade_date")
@@ -145,6 +148,9 @@ RESEARCH_ENDPOINTS: tuple[str, ...] = (
     "margin_detail",
     "pledge_stat",
     "stk_holdernumber",
+    # L220（2026-12-14）：公募基金净值 / 期货结算参数（C 端研究指标引用；适配层映射按源实测重写）。
+    "fund_nav",
+    "fut_settle",
 )
 
 RESEARCH_ROW_SPECS: dict[str, dict[str, Any]] = {
@@ -386,6 +392,35 @@ RESEARCH_ROW_SPECS: dict[str, dict[str, Any]] = {
         "dates": ("announced_at", "report_end_date"),
         "decimal": ("avg_market_value",),
         "integer": ("holder_number", "holder_number_change", "avg_hold_volume"),
+    },
+    # L220：公募基金净值。源无收益率字段 → unit_nav_return_pct/accum_nav_return_pct 恒 NULL
+    # （C10 不补，H4 待复核）；announced_at←nav_date（业务净值日，非公告日 ann_date；ann_date
+    # 跨日冲突已实测否决）；主键 (fund_code, announced_at)。同 (ts_code, nav_date) 源侧多行
+    # （仅 ann_date/adj_nav 不同）由适配层 canonical 完全重复去重后落 ODS。
+    "fund_nav.v1": {
+        "id_field": "fund_code",
+        "trade_date": False,
+        "required": ("announced_at",),
+        "dates": ("announced_at",),
+        "decimal": (
+            "unit_nav",
+            "accumulated_nav",
+            "unit_nav_return_pct",
+            "accum_nav_return_pct",
+        ),
+    },
+    # L220：期货结算参数（合约 × 交易日）。settlement_price←settle；settlement_fee←trading_fee；
+    # 源无保证金金额（margin_rate 语义/单位混杂）、delivery_fee 是手续费非价格 →
+    # settlement_margin / delivery_price 恒 NULL（C10 不补，H4 待复核）。
+    "fut_settle.v1": {
+        "id_field": "futures_code",
+        "required": ("trade_date",),
+        "decimal": (
+            "settlement_price",
+            "settlement_margin",
+            "settlement_fee",
+            "delivery_price",
+        ),
     },
 }
 

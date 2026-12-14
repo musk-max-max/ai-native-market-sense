@@ -182,6 +182,20 @@ RESEARCH_VALUE_FIELDS: dict[str, tuple[str, ...]] = {
         "avg_market_value",
         "avg_hold_volume",
     ),
+    # L220：fund_nav / fut_settle 的非主键列（列序对齐 schema.sql；PK 见 RESEARCH_KEY_FIELDS）。
+    # fund_nav 两收益列源无字段 → 恒 NULL；fut_settle 的 settlement_margin / delivery_price 同理。
+    "fund_nav": (
+        "unit_nav",
+        "accumulated_nav",
+        "unit_nav_return_pct",
+        "accum_nav_return_pct",
+    ),
+    "fut_settle": (
+        "settlement_price",
+        "settlement_margin",
+        "settlement_fee",
+        "delivery_price",
+    ),
 }
 
 FUNDAMENTAL_VALUE_FIELDS = (
@@ -265,6 +279,9 @@ class DwdState:
     pledge_stat: dict[tuple[Any, ...], dict[str, Any]] = field(default_factory=dict)
     margin_detail: dict[tuple[Any, ...], dict[str, Any]] = field(default_factory=dict)
     stk_holdernumber: dict[tuple[Any, ...], dict[str, Any]] = field(default_factory=dict)
+    # L220：fund_nav=(fund_code, announced_at)；fut_settle=(futures_code, trade_date)。
+    fund_nav: dict[tuple[Any, ...], dict[str, Any]] = field(default_factory=dict)
+    fut_settle: dict[tuple[Any, ...], dict[str, Any]] = field(default_factory=dict)
     # 已注册为研究 endpoint、但尚未建模的批次（如 A1 新增而 A2 未跟进）——显式暴露，不静默丢。
     unmodeled_research: set[str] = field(default_factory=set)
 
@@ -530,6 +547,9 @@ RESEARCH_KEY_FIELDS: dict[str, tuple[str, ...]] = {
     "pledge_stat": ("instrument_id", "announced_at"),
     "margin_detail": ("instrument_id", "trade_date"),
     "stk_holdernumber": ("instrument_id", "announced_at", "report_end_date"),
+    # L220：基金净值主键 (fund_code, announced_at=nav_date)；期货结算 (futures_code, trade_date)。
+    "fund_nav": ("fund_code", "announced_at"),
+    "fut_settle": ("futures_code", "trade_date"),
 }
 
 # snapshot 类 endpoint：行内没有 trade_date，快照日 = 信封 source.as_of 的日期（A1 dt=运行日）。

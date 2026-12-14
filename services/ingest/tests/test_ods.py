@@ -249,3 +249,74 @@ def test_dc_index_listed_in_warehouse_loader_and_config() -> None:
     )
     assert "dc_index" in config["research"]["datasets"]
 
+
+# --------------------------------------------------------------------------
+# L220：fund_nav / fut_settle 白名单与 ODS 行校验
+# --------------------------------------------------------------------------
+
+
+def test_l220_datasets_are_in_ingest_ods_whitelist() -> None:
+    from market_ingest.ods import RESEARCH_ENDPOINTS, research_rows
+
+    for endpoint in ("fund_nav", "fut_settle"):
+        assert endpoint in RESEARCH_ENDPOINTS, endpoint
+
+    nav_rows = research_rows(
+        [
+            {"fund_code": "000002.OF", "announced_at": "2024-01-03", "unit_nav": "2.5"},
+            {"fund_code": "000001.OF", "announced_at": "2024-01-02", "unit_nav": "1.2"},
+        ],
+        endpoint="fund_nav",
+    )
+    assert [row["fund_code"] for row in nav_rows] == ["000001.OF", "000002.OF"]
+
+    settle_rows = research_rows(
+        [
+            {"futures_code": "IC2401.CFE", "trade_date": "2024-01-02"},
+            {"futures_code": "IF2401.CFE", "trade_date": "2024-01-02"},
+        ],
+        endpoint="fut_settle",
+    )
+    assert [row["futures_code"] for row in settle_rows] == ["IC2401.CFE", "IF2401.CFE"]
+
+
+def test_l220_fund_nav_requires_fund_code_and_announced_at() -> None:
+    from market_ingest.ods import OdsFormatError, research_rows
+
+    with pytest.raises(OdsFormatError, match="fund_code"):
+        research_rows([{"announced_at": "2024-01-02"}], endpoint="fund_nav")
+    with pytest.raises(OdsFormatError, match="announced_at"):
+        research_rows([{"fund_code": "000001.OF"}], endpoint="fund_nav")
+
+
+def test_l220_partition_date_for_new_datasets() -> None:
+    from market_ingest.ods import partition_date_for
+
+    # fund_nav 行内无 trade_date → 回退调用日（sync 传入 NAV 日 day）。
+    assert partition_date_for(
+        "fund_nav",
+        [{"fund_code": "000001.OF", "announced_at": "2024-01-02"}],
+        fallback=date(2024, 1, 2),
+    ) == date(2024, 1, 2)
+    assert partition_date_for(
+        "fut_settle",
+        [{"futures_code": "IF2401.CFE", "trade_date": "2024-01-02"}],
+        fallback=date(2024, 1, 3),
+    ) == date(2024, 1, 2)
+
+
+def test_l220_datasets_listed_in_warehouse_loader_and_config() -> None:
+    from pathlib import Path
+
+    import yaml
+
+    root = Path(__file__).resolve().parents[3]
+    loader_src = (root / "warehouse/ods/loader.py").read_text(encoding="utf-8")
+    config = yaml.safe_load(
+        (root / "services/ingest/config/ingest.yaml").read_text(encoding="utf-8")
+    )
+    for endpoint in ("fund_nav", "fut_settle"):
+        assert f'"{endpoint}"' in loader_src, endpoint
+        assert endpoint in config["research"]["datasets"], endpoint
+
+
