@@ -47,6 +47,8 @@ _DAILY_RESEARCH_ENDPOINTS: frozenset[str] = frozenset(
         "stk_limit",
         # L216：东财板块行情（日频，行内有 trade_date；主键 board_code + trade_date）。
         "dc_index",
+        # L218：融资融券明细（个股 × 交易日，行内有 trade_date）。
+        "margin_detail",
     }
 )
 
@@ -74,6 +76,12 @@ RESEARCH_ENDPOINTS: tuple[str, ...] = (
     # unsupported research endpoint: 'dc_index'。三处白名单必须同步：
     # 本文件 RESEARCH_ENDPOINTS + warehouse/ods/loader.py + config/ingest.yaml。
     "dc_index",
+    # L218：三数据集补齐（适配层端点在研究域里早已存在，但写出/落库/配置白名单没接）。
+    # pledge_stat / stk_holdernumber 无 trade_date（按 end_date 取切面，行内带
+    # announced_at），不能进 _DAILY_RESEARCH_ENDPOINTS。
+    "pledge_stat",
+    "stk_holdernumber",
+    "margin_detail",
 )
 
 #: endpoint -> schema（与 A2 loader 的 ENDPOINT_SCHEMAS 保持一致）。
@@ -286,6 +294,9 @@ def research_rows(rows: Sequence[Mapping[str, Any]], *, endpoint: str) -> list[d
         required = ("index_code", "snapshot_date")
     elif endpoint == "index_member_all":
         required = ("instrument_id", "snapshot_date")
+    elif endpoint in ("pledge_stat", "stk_holdernumber"):
+        # L218：时点研究数据集（行内无 trade_date；announced_at 由适配层保证非空）。
+        required = ("instrument_id", "announced_at")
     else:
         required = ("instrument_id",)
     out: list[dict[str, Any]] = []
@@ -313,6 +324,14 @@ def research_rows(rows: Sequence[Mapping[str, Any]], *, endpoint: str) -> list[d
             key=lambda row: (
                 str(row["snapshot_date"]),
                 str(row["index_code"]),
+            )
+        )
+    elif endpoint in ("pledge_stat", "stk_holdernumber"):
+        out.sort(
+            key=lambda row: (
+                str(row["announced_at"]),
+                str(row["instrument_id"]),
+                str(row.get("report_end_date") or ""),
             )
         )
     else:

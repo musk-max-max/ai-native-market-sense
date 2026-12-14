@@ -2433,3 +2433,42 @@ Open objectives: ①H3 正式回签 f58 前端快照（A7 已发）②H3 回签�
 - **门禁**：warehouse **258 passed, 2 skipped**（1.23s）。
 - **镜像**：commit c0365c3 → ECS checkout l216c → `market-sense-ingest:latest` = f3e8176d4880（BASE_EXIT=0 / PROD_EXIT=0）。
 - **L0 边界**：未签任何 go-live；tushare 授权 0/3（红线①）仍属 owner。
+
+## L218 — pledge_stat / stk_holdernumber / margin_detail 三数据集全链路（L0 亲跑，2026-12-14）
+
+- **触发**：C 端指标目录里股权质押（pledge_stat）、股东户数（stk_holdernumber）、两融明细（margin_detail）三类指标无数据（dwd_research_* 恒 0 行）。三个数据集在 ingest adapters 早已注册（`_DATASET_META` / `DEFAULT_RESEARCH_DATASETS`），缺的是**消费方**（warehouse 侧白名单/建表/load/质量检查/serving 视图）+ 映射字段与 canonical 列不匹配。
+- **源侧探针实测**（ECS + 生产 token，2026-12-10/11 数据）：
+  - pledge_stat：源列 `ts_code/end_date/pledge_count/unrest_pledge/rest_pledge/pledge_ratio`，**无 ann_date/name/unpledge_count/total_pledge_ratio**；`end_date` 是**周频/季末快照日**（周五或季末，非快照日返回 0 行）。
+  - stk_holdernumber：源列 `ts_code/ann_date/end_date/holder_num`，**无 holder_num_delta/avg_mv/avg_vol**；按 `end_date=as-of 上界` 请求返回各股**最新披露**，行内 ann_date/end_date 才是真实披露值。主键重复实测：(ts_code, ann_date) dup 327、(ts_code, end_date) dup 436、**全键 dup 0** → PK 必须三列。
+  - margin_detail：源列 `trade_date/ts_code/rzye/rqye/rqmcl/rzrqye`，字段映射本就对齐，此前只是没有消费方。
+- **适配层改动**（`services/ingest/src/market_ingest/adapters/tushare/research.py`）：
+  - `ColumnSpec` 新增 `sum_sources: tuple[str, ...] = ()`（源侧一个指标拆成多字段时求和）；新增 `_sum_c(canonical, sources, kind, *, required=True)`（`source=""` + `sum_sources`）与 `_null(canonical, kind)`（固定 NULL，`required=False`）。
+  - `ResearchDataset` 新增 `day_param: str = "trade_date"`；`_DATASET_DAY_PARAMS = {"pledge_stat": "end_date", "stk_holdernumber": "end_date"}`。
+  - pledge_stat 列：instrument_id←ts_code；announced_at←**end_date**（快照日）；pledge_count←pledge_count(int)；unpledge_count=_null(int)；pledge_ratio_pct←pledge_ratio(pct)；total_shares_pledged=_sum_c((unrest_pledge, rest_pledge), shares_wan)；total_pledge_ratio_pct=_null(pct)。
+  - stk_holdernumber 列：instrument_id←ts_code；announced_at←ann_date；report_end_date←end_date；holder_number←holder_num(int)；holder_number_change/avg_market_value/avg_hold_volume=_null。
+  - `map_row` 的 sum 分支：**任一源字段 None/'' → 整体缺失**（required 抛 `ResearchRowError(f"missing required field {label!r} for {dataset} (缺失禁止补 0，C10)")`，禁止把缺失当 0 相加）；否则 Decimal 累加后 `_convert`。
+  - `sort_key`：pledge_stat/stk_holdernumber 按 `(announced_at, instrument_id, report_end_date or "")`（无 trade_date 的数据集不能按 trade_date 排）。
+  - `adapter.py::fetch_research` 的 daily 兜底分支参数改为 `{spec.day_param: trade_date.strftime("%Y%m%d")}`（原硬编码 trade_date），pledge_stat/stk_holdernumber 请求 `end_date=YYYYMMDD`。
+- **四处白名单同步（L216b 固化规则，本次一次补齐，避免第三次复发）**：
+  1. `services/ingest/src/market_ingest/ods.py`：`_DAILY_RESEARCH_ENDPOINTS` 与 `RESEARCH_ENDPOINTS` 加 margin_detail / pledge_stat / stk_holdernumber；`research_rows` 增 `elif endpoint in ("pledge_stat", "stk_holdernumber"): required = ("instrument_id", "announced_at")` 与对应排序分支。
+  2. `warehouse/ods/loader.py`：`RESEARCH_ENDPOINTS`、`ENDPOINT_SCHEMAS`（pledge_stat.v1 / margin_detail.v1 / stk_holdernumber.v1）、`RESEARCH_ROW_SPECS` 三份齐全（pledge/holder `trade_date=False`，required=announced_at(+report_end_date)，dates/decimal/integer 按列定义）。**本次实测缺口**：ENDPOINT_SCHEMAS 最初只补了端点没补 schema 映射，`load_batch` 会以「非法 endpoint」拒收批次——证明三处缺一不可。
+  3. `services/ingest/config/ingest.yaml`：research.datasets 末尾加 margin_detail / pledge_stat / stk_holdernumber。
+  4. `research.py` 的 `_DATASET_META` / `_DATASET_MODES` / `DEFAULT_RESEARCH_DATASETS`：三数据集早就在册，本次只补 `day_param` 与列定义。
+- **warehouse 改动**：
+  - `dwd/build.py`：`RESEARCH_VALUE_FIELDS` 加三数据集字段；`DwdState` 加三个 dict；`RESEARCH_KEY_FIELDS` 加 `pledge_stat=(instrument_id, announced_at)`、`margin_detail=(instrument_id, trade_date)`、`stk_holdernumber=(instrument_id, announced_at, report_end_date)`。
+  - `load.py`：新增 PLEDGE_STAT/MARGIN_DETAIL/STK_HOLDERNUMBER 的 `*_COLUMNS` 与 `*_PK`（meta 列用 `_RESEARCH_META_COLUMNS_WITHOUT_FETCHED`，因这三表 schema 无 fetched_at 列）；`RESEARCH_TABLES` 加三条。
+  - `quality/checks.py`：`RESEARCH_INSTRUMENT_ENDPOINTS` 8→11 项（三数据集都有 instrument_id 外键语义，与 dc_index 的 board_code 相反）；`RESEARCH_STATE_TABLES` 加三者。
+  - `dwd/schema.sql`：三张表补/校正 DDL；**stk_holdernumber PK 改为 `(instrument_id, announced_at, report_end_date)`**（实测全键 dup 0）；新增 3 个索引（pledge_stat inst+announced DESC / margin_detail inst+trade DESC / stk_holdernumber inst+report DESC）。三张表统一改成「一列一行、4 空格缩进」格式，否则 `test_load_columns_match_schema` / `test_research_p2.py` 的列解析正则 `^\s{4}([a-z][a-z0-9_]*)\s+\S` 会漏读（曾有表用紧凑单行 DDL）。
+  - `serving/c-end-metrics.sql`：`latest_pledge` ORDER BY 补 `announced_at DESC`；`latest_holder` ORDER BY 补 `report_end_date DESC, announced_at DESC`（原仅 `ingested_at DESC`，同批多行会任取一行）。
+- **关键口径决策（H4 待复核，签字前按本实现）**：
+  - pledge_stat 的 `announced_at` = 源 `end_date`（周频统计快照日），**不是公告日**；源侧无更准的公告时间。
+  - `total_shares_pledged` = (unrest_pledge + rest_pledge) × 10000（万股→股）。Decimal 求和保留标度，canonical 字符串可能是 `"20000.0"`；下游 `parse_decimal` 的整数校验（`parsed != parsed.to_integral_value()`）通过，属既有 shares_wan 因子的统一行为，不单独改写。
+  - `unpledge_count` / `total_pledge_ratio_pct` 源侧无字段 → **NULL 不补 0**（C10）。
+  - stk_holdernumber：`holder_number_change` / `avg_market_value` / `avg_hold_volume` 源侧无字段 → NULL（C 端户均市值指标暂缺，待 H4 定口径）。
+  - pledge_stat/stk_holdernumber 无 trade_date → RES-01/RES-04（交易日连续性/新鲜度）不评估，RES-02 量纲护栏正常生效（测试已断言 evaluated==0）。
+- **顺手修掉的两个既有门禁缺陷**：
+  - `warehouse/tests/test_dwd_indexes.py` 的 INDEX 正则不支持跨行 DDL（报 12 != 9）→ 改为 `r"CREATE INDEX IF NOT EXISTS (idx_\w+)\s+ON\s+(\w+)\s*\(([^)]*)\);", re.S` + 列清单 `re.sub(r"\s+", " ", ...)` 归一。
+  - `warehouse/dwd/schema.sql` 索引段注释原文含 `CREATE INDEX IF NOT EXISTS` 字面量后接全角分号，使 `infra/ci/check-db-bootstrap.mjs` 的 DDL 正则误命中 → creates=72 vs idempotent=71。**该门禁在 HEAD（c6c9024）就是红的（实测 69 vs 68），属既有假阳性**；把注释改为「所有索引 DDL 均带 IF NOT EXISTS」后通过 156 项。教训：注释里不要写出可被 DDL 正则命中的字面量。
+- **测试**：新增 `warehouse/tests/test_l218_research_datasets.py`（13 例：loader 注册 / row spec 形状 / 业务日期主键 / pledge 入库不补 0 / margin 入库 / holder 同公告日两报告期不报 STRUCT-02 / 全键重复报 STRUCT-02 / 三数据集进质量检查 / RES-02 护栏 / RES-03 外键先报后放行 / 无 trade_date 不评 RES-01·RES-04 / load 列与 schema 精确一致 + 生成 INSERT / ingest.yaml 含三数据集）；`services/ingest/tests/test_research.py` 新增 6 例（sum 求和与 NULL / 缺一源报错 / holder 业务日期映射 / sort_key / fetch end_date 参数 / holder 按公告日排序）。同步修正 `test_research.py` 的 `len(ENDPOINT_SCHEMAS) == 17` → 20、白名单循环端点扩到 8 个；`test_research_p2.py` 的 A1 smoke 缺失端点集合扩为 `{income, dc_index, pledge_stat, stk_holdernumber, margin_detail}`。
+- **门禁（全绿）**：warehouse `274 passed, 2 skipped`；services/ingest `246 passed`（exit 0）；ingest mypy `Success: no issues found in 25 source files`；`check-db-bootstrap.mjs` 156 项 PASS；`check-source-vocabulary` PASS（11 文件）；`check_display_safe_failclosed.py` PASS。
+- **L0 边界**：本轮未签任何 go-live；三个数据集的字段口径**待 H4 复核**（红线：口径变更须 H4 签，签字前按本实现）；tushare 授权 0/3（红线①）仍属 owner。生产部署（ALTER stk_holdernumber PK + serving 视图 + 重拉三数据集 + warehouse.load + C 端指标非空验证）尚待执行。

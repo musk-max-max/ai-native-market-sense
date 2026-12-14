@@ -218,7 +218,20 @@ def round_price(value: Decimal) -> Decimal:
 # 研究数据集：哪些 endpoint 的 instrument_id 必须能在 dim_instrument 找到。
 # index_daily 的 instrument_id 是指数（不在 dim_instrument）；margin 以 exchange 为主键、无 instrument_id。
 RESEARCH_INSTRUMENT_ENDPOINTS = frozenset(
-    {"daily_basic", "top_list", "top_inst", "moneyflow", "hk_hold", "stk_limit", "fina_indicator", "index_member_all"}
+    # L218：pledge_stat / stk_holdernumber / margin_detail 均为个股级数据集，启用 RES-03 外键校验。
+    {
+        "daily_basic",
+        "top_list",
+        "top_inst",
+        "moneyflow",
+        "hk_hold",
+        "stk_limit",
+        "fina_indicator",
+        "index_member_all",
+        "pledge_stat",
+        "margin_detail",
+        "stk_holdernumber",
+    }
 )
 # 允许为负的业务字段（净额/涨跌/理论可负的净率）；其余金额/量/余额/股本/市值不得为负。
 RESEARCH_SIGNED_FIELDS = frozenset(
@@ -631,6 +644,10 @@ RESEARCH_STATE_TABLES: tuple[str, ...] = (
     "index_member_all",
     # L216：东财板块行情（板块非证券，只做 RES-01/RES-04 日期校验，不参与 RES-03 外键）。
     "dc_index",
+    # L218：C 端质押/股东户数/融资余额三数据集（无 trade_date → RES-01/RES-04 自动跳过）。
+    "pledge_stat",
+    "margin_detail",
+    "stk_holdernumber",
 )
 
 

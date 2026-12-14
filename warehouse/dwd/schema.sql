@@ -629,18 +629,31 @@ CREATE TABLE IF NOT EXISTS dwd_research_pledge_detail (
     ingested_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (instrument_id, announced_at)
 );
 CREATE TABLE IF NOT EXISTS dwd_research_pledge_stat (
-    instrument_id text NOT NULL, announced_at date,
-    pledge_count int, unpledge_count int, pledge_ratio_pct numeric(10,4),
-    total_shares_pledged bigint, total_pledge_ratio_pct numeric(10,4),
-    source text NOT NULL, as_of timestamptz NOT NULL, batch_id text NOT NULL,
-    ingested_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (instrument_id, announced_at)
+    instrument_id text NOT NULL,
+    announced_at date,
+    pledge_count int,
+    unpledge_count int,
+    pledge_ratio_pct numeric(10,4),
+    total_shares_pledged bigint,
+    total_pledge_ratio_pct numeric(10,4),
+    source text NOT NULL,
+    as_of timestamptz NOT NULL,
+    batch_id text NOT NULL,
+    ingested_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (instrument_id, announced_at)
 );
 CREATE TABLE IF NOT EXISTS dwd_research_margin_detail (
-    instrument_id text NOT NULL, trade_date date NOT NULL,
-    financing_balance numeric(20,2), securities_balance numeric(20,2),
-    securities_sell_volume bigint, margin_balance numeric(20,2),
-    source text NOT NULL, as_of timestamptz NOT NULL, batch_id text NOT NULL,
-    ingested_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (instrument_id, trade_date)
+    instrument_id text NOT NULL,
+    trade_date date NOT NULL,
+    financing_balance numeric(20,2),
+    securities_balance numeric(20,2),
+    securities_sell_volume bigint,
+    margin_balance numeric(20,2),
+    source text NOT NULL,
+    as_of timestamptz NOT NULL,
+    batch_id text NOT NULL,
+    ingested_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (instrument_id, trade_date)
 );
 CREATE TABLE IF NOT EXISTS dwd_research_repurchase (
     instrument_id text NOT NULL, announced_at date, report_end_date date,
@@ -662,11 +675,20 @@ CREATE TABLE IF NOT EXISTS dwd_research_block_trade (
     ingested_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (instrument_id, trade_date, buyer, seller)
 );
 CREATE TABLE IF NOT EXISTS dwd_research_stk_holdernumber (
-    instrument_id text NOT NULL, announced_at date, report_end_date date,
-    holder_number bigint, holder_number_change bigint,
-    avg_market_value numeric(20,2), avg_hold_volume bigint,
-    source text NOT NULL, as_of timestamptz NOT NULL, batch_id text NOT NULL,
-    ingested_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (instrument_id, announced_at)
+    instrument_id text NOT NULL,
+    announced_at date,
+    report_end_date date,
+    holder_number bigint,
+    holder_number_change bigint,
+    avg_market_value numeric(20,2),
+    avg_hold_volume bigint,
+    source text NOT NULL,
+    as_of timestamptz NOT NULL,
+    batch_id text NOT NULL,
+    ingested_at timestamptz NOT NULL DEFAULT now(),
+    -- L218：主键必须含 report_end_date——同一公告日可披露多个报告期、同一报告期可多次
+    -- 更正公告（实测 (ts_code,ann_date) 重复 327、(ts_code,end_date) 重复 436），旧 PK 会 STRUCT-02。
+    PRIMARY KEY (instrument_id, announced_at, report_end_date)
 );
 CREATE TABLE IF NOT EXISTS dwd_research_stk_holdertrade (
     instrument_id text NOT NULL, holder_name text NOT NULL, announced_at date,
@@ -854,7 +876,7 @@ CREATE TABLE IF NOT EXISTS dwd_research_fx_daily (
 --       → `Error: Query read timeout`（/v1/c-end/overview、/limits、/themes/money-sentiment 500）。
 -- 实测收益（statement_timeout=1000 下）：v_cend_market_overview 40142ms→40.142ms、
 --       v_cend_limit_ladder 3560ms→692.122ms、v_cend_theme_sentiment_market 14.1s→782.871ms。
--- 幂等：全部 CREATE INDEX IF NOT EXISTS；新增消费 trade_date 的视图时必须同步加索引
+-- 幂等：所有索引 DDL 均带 IF NOT EXISTS；新增消费 trade_date 的视图时必须同步加索引
 --       （warehouse/tests/test_dwd_indexes.py 交叉校验视图引用的表集合）。
 -- --------------------------------------------------------------------------
 CREATE INDEX IF NOT EXISTS idx_dwd_stock_bar_daily_trade_date ON dwd_stock_bar_daily (trade_date);
@@ -866,3 +888,10 @@ CREATE INDEX IF NOT EXISTS idx_dwd_hk_hold_trade_date ON dwd_hk_hold (trade_date
 CREATE INDEX IF NOT EXISTS idx_dwd_dc_index_trade_date ON dwd_dc_index (trade_date);
 CREATE INDEX IF NOT EXISTS idx_dwd_stk_limit_trade_date ON dwd_stk_limit (trade_date);
 CREATE INDEX IF NOT EXISTS idx_dwd_index_member_all_inst ON dwd_index_member_all (instrument_id, snapshot_date DESC);
+-- L218：C 端视图按标的取最新一行（DISTINCT ON instrument_id），补业务日期索引避免全表扫。
+CREATE INDEX IF NOT EXISTS idx_dwd_research_pledge_stat_inst_announced
+    ON dwd_research_pledge_stat (instrument_id, announced_at DESC);
+CREATE INDEX IF NOT EXISTS idx_dwd_research_margin_detail_inst_trade
+    ON dwd_research_margin_detail (instrument_id, trade_date DESC);
+CREATE INDEX IF NOT EXISTS idx_dwd_research_stk_holdernumber_inst_report
+    ON dwd_research_stk_holdernumber (instrument_id, report_end_date DESC);

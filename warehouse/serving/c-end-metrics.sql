@@ -61,13 +61,16 @@ latest_pledge AS (
     SELECT DISTINCT ON (instrument_id)
            instrument_id, total_shares_pledged, as_of
     FROM dwd_research_pledge_stat
-    ORDER BY instrument_id, ingested_at DESC
+    -- L218：同一批多行共享 ingested_at，只按它排序会任取一行；按业务日期（统计快照日）
+    -- 优先，再按落库时间兜底。
+    ORDER BY instrument_id, announced_at DESC, ingested_at DESC
 ),
 latest_holder AS (
     SELECT DISTINCT ON (instrument_id)
            instrument_id, holder_number, avg_market_value, as_of
     FROM dwd_research_stk_holdernumber
-    ORDER BY instrument_id, ingested_at DESC
+    -- L218：股东户数同一公告日可带多个报告期、同一报告期可多次更正；取最新报告期。
+    ORDER BY instrument_id, report_end_date DESC, announced_at DESC, ingested_at DESC
 ),
 daily_5d AS (
     SELECT instrument_id,

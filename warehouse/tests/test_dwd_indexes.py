@@ -19,7 +19,8 @@ CEND_METRICS = ROOT / "warehouse" / "serving" / "c-end-metrics.sql"
 CEND_THEMES = ROOT / "warehouse" / "serving" / "c-end-themes.sql"
 
 INDEX = re.compile(
-    r"CREATE INDEX IF NOT EXISTS (idx_\w+) ON (\w+) \(([^)]*)\);"
+    r"CREATE INDEX IF NOT EXISTS (idx_\w+)\s+ON\s+(\w+)\s*\(([^)]*)\);",
+    re.S,
 )
 CREATE_TABLE = re.compile(r"CREATE TABLE IF NOT EXISTS (\w+) \(")
 MAX_TRADE_DATE = re.compile(r"MAX\(trade_date\)\s+FROM\s+(dwd_\w+)", re.I)
@@ -31,7 +32,11 @@ def _schema_text() -> str:
 
 
 def _indexes() -> dict[str, tuple[str, str]]:
-    return {name: (table, cols.strip()) for name, table, cols in INDEX.findall(_schema_text())}
+    # L218：索引 DDL 允许跨行（长列表/注释分组），列清单归一为单空格便于精确比对。
+    return {
+        name: (table, re.sub(r"\s+", " ", cols.strip()))
+        for name, table, cols in INDEX.findall(_schema_text())
+    }
 
 
 def test_all_expected_indexes_present() -> None:

@@ -62,6 +62,10 @@ ENDPOINT_SCHEMAS: dict[str, str] = {
     "index_member_all": "index_member_all.v1",
     # L216
     "dc_index": "dc_index.v1",
+    # L218：C 端质押/股东户数/融资融券明细（此前 warehouse 链路整体缺失）。
+    "pledge_stat": "pledge_stat.v1",
+    "margin_detail": "margin_detail.v1",
+    "stk_holdernumber": "stk_holdernumber.v1",
 }
 
 BAR_FIELDS = ("instrument_id", "trade_date")
@@ -136,6 +140,11 @@ RESEARCH_ENDPOINTS: tuple[str, ...] = (
     # 与 ODS 白名单早已有 dc_index，但 warehouse 侧四处全缺，批次落 ODS 后无人消费，
     # 概览页「板块」tab 三个指标全空。源侧实测 1103 板块/日（地域 31 + 行业 496 + 概念 576）。
     "dc_index",
+    # L218（2026-12-14）：三数据集补齐（适配层字段映射按源实测重写后接入）。
+    # 三者都已被 warehouse/serving/c-end-metrics.sql 引用（C 端质押/股东户数/融资余额）。
+    "margin_detail",
+    "pledge_stat",
+    "stk_holdernumber",
 )
 
 RESEARCH_ROW_SPECS: dict[str, dict[str, Any]] = {
@@ -351,6 +360,32 @@ RESEARCH_ROW_SPECS: dict[str, dict[str, Any]] = {
         "dates": ("snapshot_date", "in_date", "out_date"),
         "text": ("name", "l1_code", "l1_name", "l2_code", "l2_name", "l3_code", "l3_name"),
         "enums": {"is_new": ("Y", "N")},
+    },
+    # L218：融资融券明细（个股 × 交易日）。源侧字段齐备零空值，映射 rzye/rqye/rqmcl/rzrqye
+    # → financing_balance/securities_balance/securities_sell_volume/margin_balance。
+    "margin_detail.v1": {
+        "required": ("trade_date",),
+        "decimal": ("financing_balance", "securities_balance", "margin_balance"),
+        "integer": ("securities_sell_volume",),
+    },
+    # L218：股权质押统计。源侧无 ann_date——announced_at 存「统计快照日」（源 end_date，
+    # 周频/季末快照，H4 待复核口径）；无 unpledge_count/total_pledge_ratio → NULL（C10 不补）。
+    "pledge_stat.v1": {
+        "trade_date": False,
+        "required": ("announced_at",),
+        "dates": ("announced_at",),
+        "decimal": ("pledge_ratio_pct", "total_pledge_ratio_pct"),
+        "integer": ("pledge_count", "unpledge_count", "total_shares_pledged"),
+    },
+    # L218：股东户数。主键含 report_end_date（同一 ann_date 可披露多个报告期，
+    # 同一报告期也可多次更正公告——实测 (ts_code,ann_date) 重复 327、(ts_code,end_date) 重复 436）。
+    # 源无 holder_number_change/avg_mv/avg_vol → NULL（C10 不补，c-end 户均市值暂缺）。
+    "stk_holdernumber.v1": {
+        "trade_date": False,
+        "required": ("announced_at", "report_end_date"),
+        "dates": ("announced_at", "report_end_date"),
+        "decimal": ("avg_market_value",),
+        "integer": ("holder_number", "holder_number_change", "avg_hold_volume"),
     },
 }
 

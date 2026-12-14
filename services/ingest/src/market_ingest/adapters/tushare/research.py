@@ -52,6 +52,10 @@ class ColumnSpec:
     source: str
     kind: str  # instrument/date/text/int/price/decimal/pct/amount_*/volume_lots/shares_wan/exchange*
     required: bool = True
+    #: 需要求和的多源字段（如 pledge_stat 质押股数 = unrest_pledge + rest_pledge）。
+    #: 非空时 ``source`` 留空，请求字段由 ``sum_sources`` 提供；任一源字段缺失按
+    #: ``required`` 语义处理（缺失禁止补 0，C10）。
+    sum_sources: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,6 +74,9 @@ class ResearchDataset:
     mode: str = "daily"
     #: snapshot 模式的分批参数（如申万分类树按 L1/L2/L3 三次调用；空=单次调用）。
     batch_params: tuple[Mapping[str, str], ...] = ()
+    #: daily 模式把迭代日映射到源接口的哪个参数（默认 ``trade_date``）。
+    #: pledge_stat / stk_holdernumber 的按日切面参数是 ``end_date``（L218 实测）。
+    day_param: str = "trade_date"
     #: 等 H4 确认接口字段/积分档（ADR-007 INF-05 前置）；确认后移除标记。
     provisional: bool = True
     note: str = ""
@@ -79,13 +86,29 @@ class ResearchDataset:
         """请求 fields（源字段清单）——去重保序。"""
         seen: dict[str, None] = {}
         for column in self.columns:
-            seen.setdefault(column.source, None)
+            if column.source:
+                seen.setdefault(column.source, None)
+            for extra in column.sum_sources:
+                seen.setdefault(extra, None)
         return tuple(seen)
 
 
 def _c(canonical: str, source: str, kind: str, *, required: bool = True) -> ColumnSpec:
     return ColumnSpec(canonical=canonical, source=source, kind=kind, required=required)
 
+
+def _sum_c(
+    canonical: str, sources: tuple[str, ...], kind: str, *, required: bool = True
+) -> ColumnSpec:
+    """多源求和列（源侧一个指标拆成多个字段，如流通/限售质押股数）。"""
+    return ColumnSpec(
+        canonical=canonical, source="", kind=kind, required=required, sum_sources=sources
+    )
+
+
+def _null(canonical: str, kind: str) -> ColumnSpec:
+    """源侧无对应字段的 canonical 列：固定 null（缺失禁止补 0，C10）。"""
+    return ColumnSpec(canonical=canonical, source="", kind=kind, required=False)
 
 #: 7 个研究数据集的列定义（顺序即 ODS 行列顺序）。
 _COLUMNS: dict[str, tuple[ColumnSpec, ...]] = {
@@ -438,13 +461,16 @@ _COLUMNS: dict[str, tuple[ColumnSpec, ...]] = {
     ),
     "pledge_stat": (
         _c("instrument_id", "ts_code", "instrument"),
-        _c("name", "name", "text", required=False),
-        _c("announced_at", "ann_date", "date_yyyymmdd", required=False),
-        _c("pledge_count", "pledge_count", "int", required=False),
-        _c("unpledge_count", "unpledge_count", "int", required=False),
-        _c("pledge_ratio_pct", "pledge_ratio", "pct", required=False),
-        _c("total_shares_pledged", "total_share", "shares_wan", required=False),
-        _c("total_pledge_ratio_pct", "total_pledge_ratio", "pct", required=False),
+        # L218 实测：源 end_date 是**周频快照日**（周五/季末，非快照日 0 行），
+        # 源无 ann_date/name/unpledge_count/total_pledge_ratio。canonical announced_at
+        # 暂记为统计快照日（H4 待复核口径，见 agents/decisions.md L218）。
+        _c("announced_at", "end_date", "date_yyyymmdd"),
+        _c("pledge_count", "pledge_count", "int"),
+        _null("unpledge_count", "int"),
+        _c("pledge_ratio_pct", "pledge_ratio", "pct"),
+        # 质押总股数 = 流通质押 + 限售质押（源单位万股 → 股）。
+        _sum_c("total_shares_pledged", ("unrest_pledge", "rest_pledge"), "shares_wan"),
+        _null("total_pledge_ratio_pct", "pct"),
     ),
     "margin_detail": (
         _c("instrument_id", "ts_code", "instrument"),
@@ -483,12 +509,14 @@ _COLUMNS: dict[str, tuple[ColumnSpec, ...]] = {
     ),
     "stk_holdernumber": (
         _c("instrument_id", "ts_code", "instrument"),
-        _c("announced_at", "ann_date", "date_yyyymmdd", required=False),
-        _c("report_end_date", "end_date", "date_yyyymmdd", required=False),
-        _c("holder_number", "holder_num", "int", required=False),
-        _c("holder_number_change", "holder_num_delta", "int", required=False),
-        _c("avg_market_value", "avg_mv", "amount_yuan", required=False),
-        _c("avg_hold_volume", "avg_vol", "shares_wan", required=False),
+        # L218 实测：源按 end_date 请求返回「as-of 上界」= 各股最新披露，
+        # 行内 ann_date/end_date 是真实披露值；源无 holder_num_delta/avg_mv/avg_vol。
+        _c("announced_at", "ann_date", "date_yyyymmdd"),
+        _c("report_end_date", "end_date", "date_yyyymmdd"),
+        _c("holder_number", "holder_num", "int"),
+        _null("holder_number_change", "int"),
+        _null("avg_market_value", "amount_yuan"),
+        _null("avg_hold_volume", "shares_wan"),
     ),
     "stk_holdertrade": (
         _c("instrument_id", "ts_code", "instrument"),
@@ -825,6 +853,13 @@ _DATASET_BATCH_PARAMS: dict[str, tuple[Mapping[str, str], ...]] = {
 }
 
 #: dataset 名 → 定义（下游只按 name 取；源细节封闭在此）。
+#: daily 模式下日 → 源参数名的映射（L218：券商质押/股东户数按 end_date 取切面）。
+_DATASET_DAY_PARAMS: dict[str, str] = {
+    "pledge_stat": "end_date",
+    "stk_holdernumber": "end_date",
+}
+
+
 RESEARCH_DATASETS: dict[str, ResearchDataset] = {
     name: ResearchDataset(
         name=name,
@@ -834,6 +869,7 @@ RESEARCH_DATASETS: dict[str, ResearchDataset] = {
         requires_index_codes=meta[3],
         mode=_DATASET_MODES.get(name, "daily"),
         batch_params=_DATASET_BATCH_PARAMS.get(name, ()),
+        day_param=_DATASET_DAY_PARAMS.get(name, "trade_date"),
         note=meta[4],
         columns=_COLUMNS[name],
     )
@@ -1103,7 +1139,24 @@ def map_row(dataset: str, row: Mapping[str, Any]) -> dict[str, Any]:
         raise ResearchRowError(f"unknown research dataset {dataset!r}")
     result: dict[str, Any] = {}
     for column in spec.columns:
-        raw = row.get(column.source)
+        raw = row.get(column.source) if column.source else None
+        if column.sum_sources:
+            # 多源求和列：任一源缺失即整体缺失（禁止把缺失当 0 相加，C10）。
+            parts = [row.get(source) for source in column.sum_sources]
+            if any(part in (None, "") for part in parts):
+                if column.required:
+                    label = "+".join(column.sum_sources)
+                    raise ResearchRowError(
+                        f"missing required field {label!r} for {dataset} "
+                        f"(缺失禁止补 0，C10)"
+                    )
+                result[column.canonical] = None
+                continue
+            total = Decimal(0)
+            for source, part in zip(column.sum_sources, parts):
+                total += _decimal(part, field=source)
+            result[column.canonical] = _convert(column, total, dataset)
+            continue
         if column.kind == "instrument_hk" and raw in (None, ""):
             derived = _instrument_id_from_code(row)
             if derived is not None:
@@ -1441,6 +1494,13 @@ def sort_key(dataset: str, row: Mapping[str, Any]) -> tuple[str, ...]:
                 str(row.get("instrument_id") or ""),
                 str(row.get("l3_code") or ""),
                 str(row.get("in_date") or ""),
+            )
+        if dataset in ("pledge_stat", "stk_holdernumber"):
+            # 无 trade_date 的研究数据集：按业务日期 + 标的排序（L218）。
+            return (
+                str(row.get("announced_at") or ""),
+                str(row.get("instrument_id") or ""),
+                str(row.get("report_end_date") or ""),
             )
     return (
         str(row.get("trade_date") or ""),

@@ -78,9 +78,15 @@ research:
     # 里，配置不列就永不拉。生产实测：serving.v_cend_limit_ladder 73 行 l1_name/l2_name
     # 全 NULL（板块归属缺失），根因就是这个。
     # 注：margin_detail / stk_holdernumber / pledge_stat 也已被 C 端视图引用，但它们在
-    # warehouse 侧尚无消费方（loader/build/load 三处白名单缺）→ 加进配置只会落 ODS 不落
-    # DWD，故留待 L218 连同适配层字段映射一起补（实测 pledge_stat 源字段与现映射不一致）。
     - index_member_all
+    # L218（2026-12-14）：C 端视图已引用、适配层字段映射按源实测重写后接入的三数据集。
+    # pledge_stat：按 end_date 取周频快照（非快照日 0 行，daily 模式空批次不报错）；
+    # stk_holdernumber：按 end_date 取「as-of 上界」，每日恒 5500 行（各股最新披露）；
+    # margin_detail：按 trade_date 全市场（数据量大，主键 instrument_id + trade_date）。
+    # DWD 消费方（warehouse loader/build/load/checks 四处白名单）已在 L218 同步补齐。
+    - margin_detail
+    - pledge_stat
+    - stk_holdernumber
   # 指数日线基准（canonical EXCH:CODE；上游只读接口要求原始代码字段必填，按代码逐个取）。
   index_codes:
     - SSE:000001

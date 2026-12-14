@@ -362,6 +362,74 @@ def test_research_datasets_registry() -> None:
 
 
 # ---------------------------------------------------------------------------
+# L218：pledge_stat / stk_holdernumber 映射（多源求和、业务日期、无源列固定 NULL）
+# ---------------------------------------------------------------------------
+
+
+def pledge_stat_row(ts_code: str = "600519.SH", **overrides: object) -> dict[str, object]:
+    # 源侧无 ann_date；end_date 是周频/季末统计快照日（L218 实测，H4 待复核）。
+    row: dict[str, object] = {
+        "ts_code": ts_code,
+        "end_date": "20240329",
+        "pledge_count": "12",
+        "unrest_pledge": "1.5",
+        "rest_pledge": "0.5",
+        "pledge_ratio": "12.34",
+    }
+    row.update(overrides)
+    return row
+
+
+def test_map_pledge_stat_sums_share_sources_and_nulls_absent_fields() -> None:
+    canonical = research.map_row("pledge_stat", pledge_stat_row())
+    assert canonical["instrument_id"] == "SSE:600519"
+    assert canonical["announced_at"] == "2024-03-29"  # 快照日，非公告日（H4 待复核）
+    assert canonical["pledge_count"] == "12"
+    assert canonical["pledge_ratio_pct"] == "12.34"
+    # 流通质押 1.5 + 限售质押 0.5 万股 → 2.0 万股 → 20000 股
+    # （Decimal 求和保留标度，字符串为 "20000.0"；下游 parse_decimal 按整数校验通过）
+    assert Decimal(canonical["total_shares_pledged"]) == Decimal(20000)
+    # 源侧无对应字段 → NULL（不补 0，C10）
+    assert canonical["unpledge_count"] is None
+    assert canonical["total_pledge_ratio_pct"] is None
+
+
+def test_map_pledge_stat_rejects_missing_sum_source() -> None:
+    row = pledge_stat_row()
+    row.pop("rest_pledge")
+    with pytest.raises(research.ResearchRowError, match="缺失禁止补 0"):
+        research.map_row("pledge_stat", row)
+
+
+def test_map_stk_holdernumber_maps_business_dates_and_nulls() -> None:
+    canonical = research.map_row(
+        "stk_holdernumber",
+        {
+            "ts_code": "000001.SZ",
+            "ann_date": "20240420",
+            "end_date": "20240331",
+            "holder_num": "12345",
+        },
+    )
+    assert canonical == {
+        "instrument_id": "SZSE:000001",
+        "announced_at": "2024-04-20",
+        "report_end_date": "2024-03-31",
+        "holder_number": "12345",
+        "holder_number_change": None,
+        "avg_market_value": None,
+        "avg_hold_volume": None,
+    }
+
+
+def test_sort_key_uses_business_dates_for_l218_datasets() -> None:
+    later = {"announced_at": "2024-04-20", "instrument_id": "SSE:600519", "report_end_date": "2024-03-31"}
+    earlier = {"announced_at": "2024-04-19", "instrument_id": "SZSE:000001", "report_end_date": "2024-03-31"}
+    assert research.sort_key("stk_holdernumber", later) > research.sort_key("stk_holdernumber", earlier)
+    assert research.sort_key("pledge_stat", later)[:2] == ("2024-04-20", "SSE:600519")
+
+
+# ---------------------------------------------------------------------------
 # adapter：市场级抽取（raw 先落、坏行进 DLQ、index_daily 按指数多次调用）
 # ---------------------------------------------------------------------------
 
@@ -418,6 +486,33 @@ def test_fetch_index_daily_requires_index_codes() -> None:
     adapter, _, _ = _adapter([])
     with pytest.raises(InvalidRequestError, match="index-codes"):
         adapter.fetch_research("index_daily", DAY1)
+
+
+def test_fetch_research_pledge_stat_uses_end_date_param() -> None:
+    # L218：pledge_stat/stk_holdernumber 的日切面参数是 end_date，不是 trade_date。
+    adapter, guard, _ = _adapter(
+        [entry("pledge_stat", {"end_date": "20240329", "offset": 0, "limit": 6000}, [pledge_stat_row()])]
+    )
+    rows = adapter.fetch_research("pledge_stat", date(2024, 3, 29))
+    assert [row["announced_at"] for row in rows] == ["2024-03-29"]
+    assert guard.run_calls == 1
+
+
+def test_fetch_research_stk_holdernumber_sorts_by_announce_date() -> None:
+    adapter, _, _ = _adapter(
+        [
+            entry(
+                "stk_holdernumber",
+                {"end_date": "20240430", "offset": 0, "limit": 6000},
+                [
+                    {"ts_code": "600519.SH", "ann_date": "20240420", "end_date": "20240331", "holder_num": "100"},
+                    {"ts_code": "000001.SZ", "ann_date": "20240419", "end_date": "20240331", "holder_num": "200"},
+                ],
+            )
+        ]
+    )
+    rows = adapter.fetch_research("stk_holdernumber", date(2024, 4, 30))
+    assert [row["instrument_id"] for row in rows] == ["SZSE:000001", "SSE:600519"]
 
 
 def test_fetch_research_unknown_dataset() -> None:

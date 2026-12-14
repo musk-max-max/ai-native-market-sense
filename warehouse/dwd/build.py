@@ -159,6 +159,29 @@ RESEARCH_VALUE_FIELDS: dict[str, tuple[str, ...]] = {
         "idx_type",
         "level",
     ),
+    # L218：三数据集的非主键列（列序对齐 schema.sql；PK 字段见 RESEARCH_KEY_FIELDS）。
+    # pledge_stat 的 unpledge_count/total_pledge_ratio_pct 与 stk_holdernumber 的
+    # holder_number_change/avg_market_value/avg_hold_volume 源侧无字段 → 恒 NULL（C10）。
+    "pledge_stat": (
+        "pledge_count",
+        "unpledge_count",
+        "pledge_ratio_pct",
+        "total_shares_pledged",
+        "total_pledge_ratio_pct",
+    ),
+    "margin_detail": (
+        "financing_balance",
+        "securities_balance",
+        "securities_sell_volume",
+        "margin_balance",
+    ),
+    "stk_holdernumber": (
+        "report_end_date",
+        "holder_number",
+        "holder_number_change",
+        "avg_market_value",
+        "avg_hold_volume",
+    ),
 }
 
 FUNDAMENTAL_VALUE_FIELDS = (
@@ -237,6 +260,11 @@ class DwdState:
     index_member_all: dict[tuple[Any, ...], dict[str, Any]] = field(default_factory=dict)
     # L216：dc_index=(board_code, trade_date)（东财板块行情；板块非证券，无 instrument_id）。
     dc_index: dict[tuple[Any, ...], dict[str, Any]] = field(default_factory=dict)
+    # L218：pledge_stat=(instrument_id, announced_at)；margin_detail=(instrument_id, trade_date)；
+    # stk_holdernumber=(instrument_id, announced_at, report_end_date)（schema.sql PK 已同步）。
+    pledge_stat: dict[tuple[Any, ...], dict[str, Any]] = field(default_factory=dict)
+    margin_detail: dict[tuple[Any, ...], dict[str, Any]] = field(default_factory=dict)
+    stk_holdernumber: dict[tuple[Any, ...], dict[str, Any]] = field(default_factory=dict)
     # 已注册为研究 endpoint、但尚未建模的批次（如 A1 新增而 A2 未跟进）——显式暴露，不静默丢。
     unmodeled_research: set[str] = field(default_factory=set)
 
@@ -495,6 +523,13 @@ RESEARCH_KEY_FIELDS: dict[str, tuple[str, ...]] = {
     "index_member_all": ("instrument_id", "l1_code", "l2_code", "l3_code", "in_date", "snapshot_date"),
     # L216：板块不是证券，主键是板块代码而非 instrument_id。
     "dc_index": ("board_code", "trade_date"),
+    # L218：pledge_stat 的 announced_at 是源 end_date（周频快照日）；stk_holdernumber 的
+    # (announced_at, report_end_date) 双日期——同一公告日可披露多个报告期，同一报告期可
+    # 多次更正公告（实测 (ts_code,ann_date) 重复 327、(ts_code,end_date) 重复 436），
+    # 旧 PK (instrument_id, announced_at) 必然 STRUCT-02。
+    "pledge_stat": ("instrument_id", "announced_at"),
+    "margin_detail": ("instrument_id", "trade_date"),
+    "stk_holdernumber": ("instrument_id", "announced_at", "report_end_date"),
 }
 
 # snapshot 类 endpoint：行内没有 trade_date，快照日 = 信封 source.as_of 的日期（A1 dt=运行日）。

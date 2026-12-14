@@ -561,10 +561,11 @@ class TushareAdapter:
         else:
             if trade_date is None:
                 raise InvalidRequestError(f"{dataset} requires trade_date")
+            # 按日切面参数由数据集声明（L218：pledge_stat/stk_holdernumber 为 end_date）。
             raw_rows = self._fetch_rows(
                 spec.api_name,
                 spec.fields,
-                {"trade_date": trade_date.strftime("%Y%m%d")},
+                {spec.day_param: trade_date.strftime("%Y%m%d")},
                 dataset=spec.name,
             )
 

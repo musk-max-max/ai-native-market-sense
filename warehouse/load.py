@@ -404,6 +404,44 @@ DC_INDEX_COLUMNS = (
 )
 DC_INDEX_PK = ("board_code", "trade_date")
 
+#: L218：股权质押统计（源 end_date 周频快照）。schema.sql 该表 meta 无 fetched_at 列。
+PLEDGE_STAT_COLUMNS = (
+    "instrument_id",
+    "announced_at",
+    "pledge_count",
+    "unpledge_count",
+    "pledge_ratio_pct",
+    "total_shares_pledged",
+    "total_pledge_ratio_pct",
+    *_RESEARCH_META_COLUMNS_WITHOUT_FETCHED,
+)
+PLEDGE_STAT_PK = ("instrument_id", "announced_at")
+
+#: L218：融资融券明细（个股 × 交易日）。
+MARGIN_DETAIL_COLUMNS = (
+    "instrument_id",
+    "trade_date",
+    "financing_balance",
+    "securities_balance",
+    "securities_sell_volume",
+    "margin_balance",
+    *_RESEARCH_META_COLUMNS_WITHOUT_FETCHED,
+)
+MARGIN_DETAIL_PK = ("instrument_id", "trade_date")
+
+#: L218：股东户数。PK 必须含 report_end_date（同公告日多报告期 / 同报告期多次更正）。
+STK_HOLDERNUMBER_COLUMNS = (
+    "instrument_id",
+    "announced_at",
+    "report_end_date",
+    "holder_number",
+    "holder_number_change",
+    "avg_market_value",
+    "avg_hold_volume",
+    *_RESEARCH_META_COLUMNS_WITHOUT_FETCHED,
+)
+STK_HOLDERNUMBER_PK = ("instrument_id", "announced_at", "report_end_date")
+
 #: endpoint -> (表名, 列清单, PK, state 属性)。
 RESEARCH_TABLES: dict[str, tuple[str, tuple[str, ...], tuple[str, ...], str]] = {
     "daily_basic": ("dwd_daily_basic", DAILY_BASIC_COLUMNS, DAILY_BASIC_PK, "daily_basic"),
@@ -422,6 +460,15 @@ RESEARCH_TABLES: dict[str, tuple[str, tuple[str, ...], tuple[str, ...], str]] = 
     "index_member_all": ("dwd_index_member_all", INDEX_MEMBER_ALL_COLUMNS, INDEX_MEMBER_ALL_PK, "index_member_all"),
     # L216：dc_index 长期缺失消费方，导致 dwd_dc_index 恒 0 行（概览页「板块」tab 全空）。
     "dc_index": ("dwd_dc_index", DC_INDEX_COLUMNS, DC_INDEX_PK, "dc_index"),
+    # L218：C 端质押/股东户数/融资余额三数据集（warehouse 侧此前无消费方）。
+    "pledge_stat": ("dwd_research_pledge_stat", PLEDGE_STAT_COLUMNS, PLEDGE_STAT_PK, "pledge_stat"),
+    "margin_detail": ("dwd_research_margin_detail", MARGIN_DETAIL_COLUMNS, MARGIN_DETAIL_PK, "margin_detail"),
+    "stk_holdernumber": (
+        "dwd_research_stk_holdernumber",
+        STK_HOLDERNUMBER_COLUMNS,
+        STK_HOLDERNUMBER_PK,
+        "stk_holdernumber",
+    ),
 }
 
 REVISION_COLUMNS = (
