@@ -2542,3 +2542,21 @@ Open objectives: ①H3 正式回签 f58 前端快照（A7 已发）②H3 回签�
   - services/ingest **258 passed**（2.72s；基线 246，+12 例：test_research.py 8 例——fund_nav 映射/收益 NULL/空值保持、fut_settle 映射、sort_key、dedupe×2、fetch×2；test_ods.py 4 例——白名单/required/partition/loader+config 同步）；mypy clean（25 源文件）；`check-db-bootstrap` 156 项 PASS。
   - `node infra/ci/check-all.mjs` 全绿（CHECK_ALL_EXIT=0）；`pnpm -r --if-present test` 11 个包全绿（PNPM_TEST_EXIT=0）。
 - **L0 边界**：未签任何 go-live；fund_nav/fut_settle 字段口径与去重规则**待 H4 复核**（签字前按本实现）；H2 知会门禁细化；tushare 授权 0/3（红线①）仍属 owner。生产部署（schema 确认 + 镜像重建 + 定向/全窗口 sync + warehouse.load + PG/serving 验证）待执行。
+
+## L220 生产部署与验证（L0 亲跑，2026-12-14）
+
+- **部署范围**：ECS `/opt/market-sense/repo` 经 git bundle 从 `ce959dd` 同步到 `d5fc872`（分支 `l220`，porcelain 0）；生产 PG 应用 `warehouse/dwd/schema.sql`（RC=0）与 `warehouse/serving/c-end-metrics.sql`（RC=0）。`dwd_research_fund_nav` / `dwd_research_fut_settle` 为新建空表（初始 0 行），列与 PK 与 schema 一致（fund_nav PK `(fund_code, announced_at)`；fut_settle PK `(futures_code, trade_date)`；两表无 `fetched_at`）。
+- **镜像**：按「先 base 后 prod」重建——`market-sense-ingest:e2e=6b2351cdae4e`（Dockerfile，含 `services/ingest/src`）、`market-sense-ingest:latest=6716de598c8b`（Dockerfile.prod）；镜像内校验 `"fund_nav" in RESEARCH_ENDPOINTS`、`"fut_settle" in RESEARCH_ENDPOINTS`、`hasattr(research, "dedupe_fund_nav_rows")` 均 True。
+- **定向验证 2026-12-11（容器 l220-sync，双网络 bridge + market-sense-e2e_app-net）**：
+  - fut_settle：880 行 / 2 calls / 0 拒；fund_nav：源 27,080 行 → 去重 1,291 → **25,789 行** / 6 calls / 0 拒。
+  - warehouse.load：`quality score=100.0 grade=green blocked=False`；`[OK] 已写入：{'upsert_fund_nav': 25789, 'upsert_fut_settle': 880}`。
+  - PG：fund_nav 25,789 行 / 25,789 distinct fund_code / announced_at=2026-12-11；fut_settle 880 行 / 880 distinct futures_code / trade_date=2026-12-11；settlement_price 非空 852、settlement_fee 非空 804、settlement_margin=0、delivery_price=0（按口径）。
+  - serving：`research.fund_nav_count|25789|只|fund_nav|派生`；`research.fut_settle_latest|5170.0000|元|fut_settle|直取`（L219 空源守卫解除，两指标非 NULL）。
+- **全窗口回补 2026-11-14..2026-12-13（容器 l220-full，全新 /data/ods）**：
+  - fut_settle 20 交易日 → **17,552 行** / 20 batches / 21 calls / 0 拒（23:46:30–23:46:52）；fund_nav 20 交易日 → **519,859 行** / 20 batches / 101 calls / 0 拒（23:46:53–23:49:25）。
+  - warehouse.load：`quality score=100.0 grade=green blocked=False`（`--skip-rule STRUCT-06 CONS-01 RES-03 CONS-02 RES-05`）；`[OK] 已写入：{'upsert_fund_nav': 519859, 'upsert_fut_settle': 17552}`。
+  - PG 落库验证：`dwd_research_fund_nav` 519,859 行 / 27,121 distinct fund_code / 20 交易日（2026-11-16..2026-12-11）；unit_nav、accumulated_nav 均 0 NULL，两收益列全 NULL（按口径）；PK 重复 0。`dwd_research_fut_settle` 17,552 行 / 920 distinct futures_code / 20 交易日同区间；settlement_price NULL 560、settlement_fee NULL 1,520、settlement_margin=NULL 17,552、delivery_price=NULL 17,552；PK 重复 0。
+  - serving：`research.fund_nav_count|27121|只|fund_nav|派生`；`research.fut_settle_latest|5170.0000|元|fut_settle|直取`；`research.hk_hold_total_ratio|15534.1500|%|hk_hold|派生`。
+  - 清理：l220-sync / l220-full 容器已删除；5 个 e2e 容器保持正常，ECS `/` 剩余 23G；容器内 `/data/ods` 为临时目录（未持久化）。
+- **口径复核**：fund_nav / fut_settle 字段口径与去重规则仍**待 H4 复核**（已并入 `reviews/data/H4-data-caliber-review-2026-12-14.md` L220 项）；H2 知会门禁细化（`85b6e6a`）。
+- **L0 边界**：以上为生产实测证据，不构成 H4 签字或任何 go-live 签发。

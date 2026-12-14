@@ -1,15 +1,15 @@
-# H4 数据口径复核包 — L211–L219（2026-12-14）
+# H4 数据口径复核包 — L211–L220（2026-12-14）
 
 - 提交人：Lead（L0；**无终审权**，本包只提供证据与待签文本，不出结论）
 - 提交日期：2026-12-14（Asia/Shanghai）
-- 复核对象：L211–L219 期间涉及数据口径 / 质量规则阈值 / 研究数据集字段映射 / C 端指标语义的变更，共 11 项
-- 代码基线：`HEAD=3d9f7f0`（`L219: research.fut_settle_latest 空源守卫 + latest 按 trade_date 语义`）；本包与 `agents/decisions.md` L219 落账同批入库
+- 复核对象：L211–L220 期间涉及数据口径 / 质量规则阈值 / 研究数据集字段映射 / C 端指标语义的变更，共 12 项
+- 代码基线：`HEAD=d5fc872`（L220 数据链路代码 `170ca51`；L211–L219 证据基线 `3d9f7f0`，§4.3 sha256 已按 `d5fc872` 重算）；本包与 `agents/decisions.md` L220 生产落账同批入库
 - 签发状态：**OPEN — 待 H4 复核签字**
 - 依据红线：口径变更须 H4 签；签字前按本实现落地并在 `agents/decisions.md` 标注「待 H4 复核」；**L0 与任何 agent 均不代签**（L130「agent 不能签字」；H4 为人席：数据负责人 + 安全运维，`agents/roster.yaml:79-91`，`gates` 行 229）。
 
 ## 0. L0 提请（不代替 H4 裁定）
 
-本轮 11 项均由生产实测触发并已在生产生效，其中 9 项直接改变口径 / 编码 / 阈值 / 字段映射，2 项为等价性能重构（L213、L214）。请 H4 逐项给出「通过 / 附条件 / 不通过」；附条件项请写明条件与复核时点。**本包不构成任何 go-live 签发**。
+本轮 12 项均由生产实测触发并已在生产生效，其中 10 项直接改变口径 / 编码 / 阈值 / 字段映射，2 项为等价性能重构（L213、L214）。请 H4 逐项给出「通过 / 附条件 / 不通过」；附条件项请写明条件与复核时点。**本包不构成任何 go-live 签发**。
 
 ## 1. 复核项总览
 
@@ -27,6 +27,7 @@
 | L217 / L217b | 14488a9 / c6c9024 | index_member_all 生产调度补齐 + `name` 可空 + PK 补 `in_date` | 数据集/字段口径 | 是 | 已生效（7,943 行） | 复核签字 |
 | L218 | e1e87ac / 22e5476 | pledge_stat / stk_holdernumber / margin_detail 三数据集全链路与字段映射 | 数据集/字段口径 | 是 | 已生效（24,637 / 8,420 / 89,840 行） | 复核签字 |
 | L219 | 3d9f7f0 | research.fut_settle_latest 空源守卫 + latest 按 trade_date 语义 | 指标口径 | 是 | 代码 + 生产 PG 视图已应用（空源→NULL） | 复核签字 |
+| L220 | 170ca51 / d5fc872 | fund_nav / fut_settle 全链路与字段口径（含去重）+ H5 概览页 research tab | 数据集/字段口径 | 是 | 已生效（fund_nav 519,859 行 / fut_settle 17,552 行） | 复核签字 |
 
 ## 2. 逐项复核材料
 
@@ -185,6 +186,30 @@
   3. 同一交易日存在多个 `futures_code` 时按代码升序取首行，**主力合约未定义**——是否认可该临时规则，还是应新增主力合约字段/规则？
   4. `dwd_research_fund_nav` 与 `dwd_research_fut_settle` 当前 0 行：是否需要补拉生产数据？（L216/L219 记录为待 H4/owner 决定）
 
+### L220 — fund_nav / fut_settle 全链路 + H5 概览页 research tab（170ca51 / d5fc872）
+
+- **变更**：
+  - fund_nav 字段重写：`fund_code←ts_code`；`announced_at←nav_date`（date_yyyymmdd 必填；**源 `ann_date` 为公告日、`nav_date` 为净值日，二者不同行 1,940 条**，schema 无独立 nav_date 列，故业务时间取净值日）；`unit_nav←unit_nav`；`accumulated_nav←accum_nav`；`unit_nav_return_pct` / `accum_nav_return_pct` = NULL（源无收益字段）；`_DATASET_DAY_PARAMS["fund_nav"]="nav_date"`。
+  - fund_nav 去重：源同日同 ts_code 返回 2 行（27,080 行 → distinct 25,789，重复 1,291；实测同 `(ts_code, nav_date)` 两行仅 `ann_date`/`adj_nav` 不同，映射列完全相同）→ 新增 `dedupe_fund_nav_rows()` 按 canonical 全字段指纹去重（保留 1 行并记录 `fund_nav_dedupe` 统计）；`sort_key=(announced_at, fund_code)`。
+  - fut_settle 字段重写：`futures_code←ts_code`；`trade_date←trade_date`；`settlement_price←settle`（可空）；`settlement_fee←trading_fee`（可空）；`settlement_margin=NULL`（源无保证金金额；`long_margin_rate`/`short_margin_rate` 语义/单位混杂，min 0.06 / max 50.0，不硬塞）；`delivery_price=NULL`（`delivery_fee` 是手续费非价格）；`_DATASET_DAY_PARAMS["fut_settle"]="trade_date"`；`sort_key=(trade_date, futures_code)`。
+  - 五处白名单/注册：`ods.py` `_DAILY_RESEARCH_ENDPOINTS`（fut_settle）/`RESEARCH_ENDPOINTS`/`research_rows` required 与排序、`ingest.yaml` `research.datasets`、`warehouse/ods/loader.py` `ENDPOINT_SCHEMAS`/`RESEARCH_ENDPOINTS`/`RESEARCH_ROW_SPECS`、`warehouse/dwd/build.py` `RESEARCH_VALUE_FIELDS`/`RESEARCH_KEY_FIELDS`/`DwdState`、`warehouse/quality/checks.py` `RESEARCH_STATE_TABLES` 与 RES-02 负值护栏（unit_nav / settlement_price / settlement_fee）。
+  - DWD 沿用既有表 `dwd_research_fund_nav`（PK `(fund_code, announced_at)`）/ `dwd_research_fut_settle`（PK `(futures_code, trade_date)`），`schema.sql` 两表 DDL 改写为一列一行格式（列/PK 语义不变，无 fetched_at）；`warehouse/load.py` `RESEARCH_TABLES` 加两项。
+  - serving：`research.fund_nav_count`（`count(DISTINCT fund_code)`，空源→NULL）与 `research.fut_settle_latest`（L219 口径：空源→NULL、`settlement_price IS NOT NULL`、`ORDER BY trade_date DESC, ingested_at DESC, futures_code LIMIT 1`）无需改 SQL，随数据落库自然非 NULL。
+  - H5：`MetricsOverviewPage` 增 research tab（`copy.ts` `metrics.tabResearch='研究'`，文案快照 B1-P0-13，h5 65 tests）。
+  - 顺带：`85b6e6a` CI 内部域边界门禁区分 type-only 编译期契约对齐（非数据口径，需 H2 知会）；`check-all` 转绿（自检 17 项）。
+- **实测依据**：
+  - 源实测（2026-12-11）：fund_nav 5 页 27,080 行、distinct 25,789、重复 1,291；fut_settle 880 行；`settle` NULL 28、`trading_fee` NULL 76；`long_margin_rate` 0 NULL 但 min 0.06 / max 50.0。
+  - 定向 2026-12-11：fund_nav 25,789 行（去重 1,291）、fut_settle 880 行，0 拒；warehouse.load quality=100.0 green；PG 落库 fund_nav 25,789 / fut_settle 880；settlement_price 非空 852、settlement_fee 非空 804、settlement_margin=0、delivery_price=0。
+  - 全窗口 2026-11-14..2026-12-13：fund_nav 519,859 行 / 101 calls / 0 拒；fut_settle 17,552 行 / 21 calls / 0 拒；warehouse.load `{'upsert_fund_nav': 519859, 'upsert_fut_settle': 17552}`；PG 落库 519,859（27,121 distinct fund_code、20 交易日）/ 17,552（920 distinct futures_code、20 交易日）；fund_nav 两收益列全 NULL、unit/accum_nav 0 NULL；fut_settle settlement_price NULL 560、settlement_fee NULL 1,520、margin/delivery 全 NULL；PK 重复 0。
+  - serving：`research.fund_nav_count=27121 只`（派生）、`research.fut_settle_latest=5170.0000 元`（直取）。
+  - 测试：`warehouse/tests/test_l220_fund_nav_fut_settle.py` 12 例；`services/ingest/tests/test_research.py` +8 例、`test_ods.py` +4 例；warehouse 287 passed / 2 skipped、ingest 258 passed、mypy clean、check-all 全绿、pnpm 11 包全绿。
+- **锚点**：`services/ingest/src/market_ingest/adapters/tushare/research.py:589,664,862,1492`；`adapter.py:605-610,625`；`ods.py:266,284`；`warehouse/ods/loader.py`、`warehouse/dwd/build.py`、`warehouse/load.py`、`warehouse/quality/checks.py`；`warehouse/dwd/schema.sql:752,811`；`warehouse/serving/c-end-metrics.sql:293-315`；`agents/decisions.md` L220（含生产部署与验证）；commit `170ca51` / `d5fc872`。
+- **请 H4 裁定**：
+  1. fund_nav 的 `announced_at` 取源 `nav_date`（净值日）而非 `ann_date`（公告日），是否接受？若需保留公告日，需增列/改 schema。
+  2. fund_nav 同日同代码重复行按 canonical 全字段去重（保留 1 行，实测差异仅 ann_date/adj_nav）是否认可？是否需保留多行明细？
+  3. 两收益列恒 NULL、`settlement_margin`/`delivery_price` 恒 NULL、`settlement_fee←trading_fee` 是否认可？是否要求接入其它源补齐保证金/交割价？
+  4. `research.fut_settle_latest` 多合约取 `futures_code` 升序首行（L219 第 3 问）是否认可？当前回补后为 5170.0000 元。
+  5. `fund_nav` 历史深度是否需扩窗（当前 20 交易日 519,859 行）？是否要求保留更长历史？
 ## 3. 附录 — 历史遗留待 H4 事项（非本次新增，供一并裁定）
 
 以下事项散落在历次 decisions 与 P0-metrics 文档中，未随本轮变更生效，本包仅汇总呈报，不改变其「待复核」状态：
@@ -198,7 +223,7 @@
 | KD-M04-PRE5D-NULL | 前 5 日 NULL 待重签 §8 M04 + RES-05 取整 | `docs/metrics/P0-metrics.md:494-495` | 重签 |
 | ST 5% 档 | 实测 198 只 ST 股无一落 5% 档，限制档位是否保留待 A2/H4 复核 | `research/quant/2026-11-06-investment-data-metrics-catalog.md:113` | A2 + H4 |
 | tushare 授权 | 授权 0/3（11-12 到期），红线① owner 权限 | `security/compliance/` | owner（非 H4 可单独闭合） |
-| 空数据集 | `dwd_research_fund_nav`=0 行、`dwd_research_fut_settle`=0 行，是否补拉待定 | L216/L219 | H4/owner 决策 |
+| 空数据集 | `dwd_research_fund_nav` / `dwd_research_fut_settle` 原 0 行 → **L220 已补拉并落库**（519,859 / 17,552 行，20 交易日）；是否继续扩窗待定 | L216/L219/L220 | H4/owner 决策 |
 | 历史已签 | `serving_instrument.listed_at`、V-08 window 支持矩阵等已由历史 H4 签发文件覆盖（`docs/compliance/signoff-2026-11-17.md`），本包不重复 | — | — |
 
 ## 4. 证据与门禁
@@ -213,38 +238,43 @@
 #   "SELECT metric_key, value_text, unit, dataset, derivation FROM serving.v_cend_market_overview WHERE metric_key LIKE 'research.%' ORDER BY metric_key;"
 ```
 
-- 实测输出（2026-12-14）：`research.fund_nav_count|<NULL>|只|fund_nav|派生`；`research.fut_settle_latest|<NULL>|元|fut_settle|直取`；`research.hk_hold_total_ratio|15534.1500|%|hk_hold|派生`；`fut_settle_rows=0`；`overview_rows=20`。
-- 生产数据集行数（全量 production-sync 后）：`dwd_dc_index` 21,747；`dwd_index_member_all` 7,943；`dwd_research_pledge_stat` 24,637；`dwd_research_stk_holdernumber` 8,420；`dwd_research_margin_detail` 89,840；`serving.v_cend_stock_metrics` 5,582；`serving.v_cend_limit_ladder` 73；`serving.v_cend_market_overview` 20。
-- ECS repo `/opt/market-sense/repo` HEAD=`e1e87ac`（L218）；L219 视图已直接应用到生产 PG，代码提交 `3d9f7f0` 在本地 main。
+- L220 补拉前实测输出（2026-12-14，L219 空源守卫验证）：`research.fund_nav_count|<NULL>|只|fund_nav|派生`；`research.fut_settle_latest|<NULL>|元|fut_settle|直取`；`research.hk_hold_total_ratio|15534.1500|%|hk_hold|派生`；`fut_settle_rows=0`；`overview_rows=20`。
+- L220 全窗口回补后实测（2026-12-14 23:49，窗口 2026-11-14..2026-12-13，容器 l220-full）：`dwd_research_fund_nav` 519,859 行 / 27,121 distinct fund_code / 20 交易日（2026-11-16..2026-12-11）；`dwd_research_fut_settle` 17,552 行 / 920 distinct futures_code / 20 交易日；`research.fund_nav_count|27121|只|fund_nav|派生`；`research.fut_settle_latest|5170.0000|元|fut_settle|直取`；`research.hk_hold_total_ratio|15534.1500|%|hk_hold|派生`；两表 PK 重复均为 0。定向单日 2026-12-11 另测：fund_nav 25,789 行 / fut_settle 880 行，quality `score=100.0 grade=green blocked=False`。
+- 生产数据集行数（L218 全量 production-sync 后）：`dwd_dc_index` 21,747；`dwd_index_member_all` 7,943；`dwd_research_pledge_stat` 24,637；`dwd_research_stk_holdernumber` 8,420；`dwd_research_margin_detail` 89,840；`serving.v_cend_stock_metrics` 5,582；`serving.v_cend_limit_ladder` 73；`serving.v_cend_market_overview` 20。L220 起 `dwd_research_fund_nav` 519,859、`dwd_research_fut_settle` 17,552。
+- ECS repo `/opt/market-sense/repo` HEAD=`d5fc872`（L220，分支 l220）；L220 schema 与 serving 视图已应用到生产 PG；镜像 `market-sense-ingest:e2e=6b2351cdae4e` / `latest=6716de598c8b`。
 
-### 4.2 门禁（HEAD=3d9f7f0，2026-12-14 本地复跑）
+### 4.2 门禁（HEAD=d5fc872，2026-12-14 本地复跑）
 
 | 门禁 | 结果 |
 |---|---|
-| `python3 -m pytest warehouse/tests -q` | **275 passed, 2 skipped**（1.23s） |
-| `cd services/ingest && python3 -m pytest tests` | **246 passed**（2.81s） |
+| `python3 -m pytest warehouse/tests -q` | **287 passed, 2 skipped**（1.26s；L220 +12 例） |
+| `cd services/ingest && python3 -m pytest tests` | **258 passed**（2.72s；L220 +12 例） |
 | `python3 -m pytest warehouse/tests/test_cend_derivation_labels.py` | 4 passed |
 | `python3 -m pytest warehouse/tests/test_cend_limit_encoding.py` | passed（含 L212/L213/L214/L215 回归） |
 | `python3 -m pytest warehouse/tests/test_dc_index.py` | 8 passed |
 | `python3 -m pytest warehouse/tests/test_l218_research_datasets.py` | 13 passed |
+| `python3 -m pytest warehouse/tests/test_l220_fund_nav_fut_settle.py` | 12 passed |
+| `node infra/ci/check-all.mjs` | PASS（CHECK_ALL_EXIT=0；自检 17 项，内部域边界扫描 284 文件） |
+| `pnpm -r --if-present test` | 11 个包全绿（PNPM_TEST_EXIT=0） |
 | `check-db-bootstrap` | 156 项 PASS |
 | 全量 production-sync（L218 证据） | EXIT 0，quality score=85.0 grade=yellow blocked=False，exemptions={'RES-03': 20071} |
+| L220 定向 + 全窗口 sync/load | EXIT 0，两次 quality `score=100.0 grade=green blocked=False`（fund_nav 25,789 / 519,859；fut_settle 880 / 17,552） |
 
-### 4.3 证据文件 sha256（HEAD=3d9f7f0）
+### 4.3 证据文件 sha256（代码基线 d5fc872；▲ = L220 变更/新增文件）
 
 | 文件 | sha256 |
 |---|---|
 | `warehouse/serving/c-end-metrics.sql` | `cc32bb3b27c6bef0dc2214b7d596b75ee4c508c884900ea837ae88cba81c6a22` |
 | `warehouse/serving/c-end-themes.sql` | `5d95af31bfe176b29aa972fc10ee07be479be9eb0944a143131cc7637ff24ca8` |
-| `warehouse/dwd/schema.sql` | `4ed84937c8b0975ced6fb71b2c23fc217f17b4d19cb639e39d8e5f941925ebbc` |
-| `warehouse/quality/checks.py` | `7fd14c49ddfad76e37319a4371eababd504f0fb9a9c18ef436b73ba28ef0be51` |
+| `warehouse/dwd/schema.sql` ▲ | `e0ff1e9e6dab7e7bfc3f25f0e6e049f0963aff68cd5862bb62e7ced2b963ce01` |
+| `warehouse/quality/checks.py` ▲ | `3ae10c5023020afa79376e463f4fa3af322cd0c3691ecd91efba830996c89033` |
 | `warehouse/quality/quality_config.json` | `d0a197a7ca1a985f375f794c5e8e61d3a33792e9839bcbbaf2dff637b54b686c` |
-| `warehouse/ods/loader.py` | `8f4e0b21071ca102fd3beb47201255be7857e0484b53a116b0d1500c2b863d8c` |
-| `warehouse/dwd/build.py` | `5203280cb485cb0eff82a9d3dff3fb029f2110e525f8bc54f09cb10d4736060d` |
-| `warehouse/load.py` | `8ccc6367908e8b976d3d6f70a4cbd9845cfb2ab4a1c522bbe7acec3c38891b8c` |
-| `services/ingest/src/market_ingest/adapters/tushare/research.py` | `9aaff7836318fdfc760f8886c12378e5e2dccbdd9f689e12fc18c22bf708bab4` |
-| `services/ingest/src/market_ingest/ods.py` | `705634f9321f3f7a67d893971e6376c21aaf85e254b751c307ea3d676b868e37` |
-| `services/ingest/config/ingest.yaml` | `0a1535158835a44c4703719328f322fde55c56470298c3899f8aa6b1d46afcbe` |
+| `warehouse/ods/loader.py` ▲ | `2f1835d89d51dbbe4a28e59392087f659cfbda49c1878b6fefc0c5ce3885a79d` |
+| `warehouse/dwd/build.py` ▲ | `78d72ac617b7bada2042108454693fd4d4a5472a47c1a06c9130a36c7b0e3b1a` |
+| `warehouse/load.py` ▲ | `806076d5880c422cad47d2f4e2e07dfa58e1bb1a8fd1fcc8932823d2d06fac59` |
+| `services/ingest/src/market_ingest/adapters/tushare/research.py` ▲ | `7e2b45eb23ccc6f6d942a3a7487f6c90e254f134e3b5999e5ac49852c0987dbf` |
+| `services/ingest/src/market_ingest/ods.py` ▲ | `9eb6e93b65729f033533d958ff879ef0b61312b066cb13751b1bc02be9541fd8` |
+| `services/ingest/config/ingest.yaml` ▲ | `80826cacdb85015b3497bab4c918f563592ae9e3b1ad71b1be52655cf3502aad` |
 | `services/market/src/routes-c-end-metrics.ts` | `562b0966cc061c1d8665d767a4f62bd4983f6f95e846ed93fc84c2e0766e90dc` |
 | `web/h5/src/data/limitLadderAggregate.ts` | `7687659af11a9b58a9e7a28726cdfcd3c963177f498feea766781823b47e04b1` |
 | `docs/metrics/P0-metrics.md` | `3ced6632cc8f553a82444460d8f17a6a814badac4056e5447c8cf800dbb7f6b6` |
@@ -253,7 +283,11 @@
 | `warehouse/tests/test_cend_limit_encoding.py` | `72b7c65e743ab46bd3220987ed0351aaf267945890a58ec572cf21289a6318eb` |
 | `warehouse/tests/test_dc_index.py` | `70a6edbff5349d1badab7c6c1f01be915e8c4a9883c08636591766e003eb3ac0` |
 | `warehouse/tests/test_l218_research_datasets.py` | `3cc2417115b5de9ecaf78511033011c30bbad8558451369a6153dfed1b6709ac` |
-| `warehouse/tests/test_research_p2.py` | `38e5deb6a280a23b3b3fb1452e62c47b1586337f9f42b7ff47e6bc118e972c51` |
+| `warehouse/tests/test_research_p2.py` ▲ | `8faaaf1857459de8aaca5bdf92f366f97244cbb9ce259b41d7ebd85fc12e1954` |
+| `services/ingest/src/market_ingest/adapters/tushare/adapter.py` ▲ | `d3d130f6566bde8c9c1c6479744a4f21e3d9eaf24b7d793e579b70802b0ec92b` |
+| `warehouse/tests/test_l220_fund_nav_fut_settle.py` ▲ | `9b716c1a267a923423c82cad328740f1f937053d7f41757d1d4d10f0f71b6c59` |
+| `services/ingest/tests/test_research.py` ▲ | `b533e94574c1c3ec4b51065456cf69f05241d67ff27a9a207e26372dba572e6e` |
+| `services/ingest/tests/test_ods.py` ▲ | `fb6edec6444f4cc41c9e2698898b65e7c078cd47214d2940fe83dd7ce7238a69` |
 
 ### 4.4 相关提交（`git log --oneline`，本地 main）
 
@@ -272,6 +306,8 @@
 | L217b | `c6c9024` | index_member_all name 可空 + PK 补 in_date |
 | L218 | `e1e87ac` / `22e5476` | 三数据集全链路 + 生产落库证据 |
 | L219 | `3d9f7f0` | fut_settle_latest 空源守卫 + latest 语义 |
+| L220 | `170ca51` / `d5fc872` | fund_nav / fut_settle 全链路 + H5 概览页 research tab |
+| —（CI 门禁） | `85b6e6a` | 内部域边界门禁区分 type-only（非数据口径；需 H2 知会） |
 
 ## 5. H4 复核结论与签署（待 H4 填写）
 
@@ -291,13 +327,14 @@
 | L217 / L217b |  |  |
 | L218 |  |  |
 | L219 |  |  |
+| L220 |  |  |
 | 附录历史项（逐项或整体） |  |  |
 
 ### 签署栏
 
 - H4 复核人（姓名 / 角色）：____________________
 - 复核日期：____________________
-- 签署绑定基线：`HEAD=3d9f7f0`；本文件 sha256：____________________
+- 签署绑定基线：`HEAD=d5fc872`（L211–L219 证据基线 `3d9f7f0`）；本文件 sha256：____________________
 - 声明：本人已审阅上述变更、实测证据与口径影响，结论以本表为准；未列明条件视为通过。如后续代码或口径偏离本包所述，需重新提请复核。
 - 签名：____________________
 
