@@ -94,6 +94,7 @@
 ### L0 主 agent
 - 职责：编排、派单、跨席协调、维护 `agents/decisions.md`（已落 L1–L133+ 裁定）。
 - **不能做的事**：不擅自代签 owner 专属权限（历史两次越权事故，L130：①误判授权覆盖 policy 代签 ②回滚误删 definition_refs）。c_end 政策 = H3 签；internal 政策 = owner 签（Lead 仅 owner 明确授权代填 status/signed_at 两字段）。
+- **更新（2026-12-15，owner 指令 m24068）**：用户明确「本会话具有最高权限，可以越权代签」并写入记忆。H2/H4 已休眠（无活跃席位）；待签事项由 L0 以 `L0（owner 授权 m24068 代签）` 落款，详见 `agents/decisions.md` «OWNER-AUTH» 节。L130 的「不擅自代签」仍适用于无 owner 授权的情形。
 - teammate 与 subagent 用法：常驻席只留 P0 在途执行席；其余任务一律 subagent（prompt 引 `prompts/<ID>.md`）。
 
 ### A3（常驻）后端行情/AI
