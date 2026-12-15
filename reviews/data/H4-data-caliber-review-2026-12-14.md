@@ -259,14 +259,18 @@
 | `check-db-bootstrap` | 156 项 PASS |
 | 全量 production-sync（L218 证据） | EXIT 0，quality score=85.0 grade=yellow blocked=False，exemptions={'RES-03': 20071} |
 | L220 定向 + 全窗口 sync/load | EXIT 0，两次 quality `score=100.0 grade=green blocked=False`（fund_nav 25,789 / 519,859；fut_settle 880 / 17,552） |
+| `python3 -m pytest warehouse/tests -q`（L221 复跑，2026-12-15） | **289 passed, 2 skipped**（1.23s；+2 例 L221 索引/视图回归） |
+| `cd services/market && pnpm test`（L221 复跑，2026-12-15） | **180 pass / 0 fail**（含 c-end-themes.test.ts 静态守门） |
+| `node infra/ci/check-all.mjs`（L221 复跑，2026-12-15） | PASS（CHECK_ALL_EXIT=0；自检 17 项）；`pnpm -r test` 11 包全绿 |
+| L221 生产验证（ECS，2026-12-15） | 全部 C 端端点 200；PG 重启后冷启首查 200 0.181s（overview）/ 0.123s（theme）/ 0.506s（limits）/ 0.026s（summary）；21 交易日 theme 输出逐日 diff=0 |
 
-### 4.3 证据文件 sha256（代码基线 d5fc872；▲ = L220 变更/新增文件）
+### 4.3 证据文件 sha256（基线 d5fc872；▲ = L220 变更/新增，★ = L221 更新；当前 HEAD=47df97e——L221 仅性能索引/CTE 重写与 H2 知会文档，口径未变）
 
 | 文件 | sha256 |
 |---|---|
 | `warehouse/serving/c-end-metrics.sql` | `cc32bb3b27c6bef0dc2214b7d596b75ee4c508c884900ea837ae88cba81c6a22` |
-| `warehouse/serving/c-end-themes.sql` | `5d95af31bfe176b29aa972fc10ee07be479be9eb0944a143131cc7637ff24ca8` |
-| `warehouse/dwd/schema.sql` ▲ | `e0ff1e9e6dab7e7bfc3f25f0e6e049f0963aff68cd5862bb62e7ced2b963ce01` |
+| `warehouse/serving/c-end-themes.sql` ★ | `3b42262743a4062ba27334fb87489951e8512977b5110aad16a4f7d8f975a2b2` |
+| `warehouse/dwd/schema.sql` ▲★ | `89b31cc5e5d8b749b0500d7161969c263066cd405a0b647aea5e265d35afcc5f` |
 | `warehouse/quality/checks.py` ▲ | `3ae10c5023020afa79376e463f4fa3af322cd0c3691ecd91efba830996c89033` |
 | `warehouse/quality/quality_config.json` | `d0a197a7ca1a985f375f794c5e8e61d3a33792e9839bcbbaf2dff637b54b686c` |
 | `warehouse/ods/loader.py` ▲ | `2f1835d89d51dbbe4a28e59392087f659cfbda49c1878b6fefc0c5ce3885a79d` |
@@ -288,6 +292,7 @@
 | `warehouse/tests/test_l220_fund_nav_fut_settle.py` ▲ | `9b716c1a267a923423c82cad328740f1f937053d7f41757d1d4d10f0f71b6c59` |
 | `services/ingest/tests/test_research.py` ▲ | `b533e94574c1c3ec4b51065456cf69f05241d67ff27a9a207e26372dba572e6e` |
 | `services/ingest/tests/test_ods.py` ▲ | `fb6edec6444f4cc41c9e2698898b65e7c078cd47214d2940fe83dd7ce7238a69` |
+| `warehouse/tests/test_dwd_indexes.py` ★ | `592f55c62342b5dfadd6bcbefeb6e8351285a56b0a255b9e1a07ef392da5ac97` |
 
 ### 4.4 相关提交（`git log --oneline`，本地 main）
 
@@ -308,6 +313,8 @@
 | L219 | `3d9f7f0` | fut_settle_latest 空源守卫 + latest 语义 |
 | L220 | `170ca51` / `d5fc872` | fund_nav / fut_settle 全链路 + H5 概览页 research tab |
 | —（CI 门禁） | `85b6e6a` | 内部域边界门禁区分 type-only（非数据口径；需 H2 知会） |
+| L221 | `df9c228` | C 端慢查询性能修复（覆盖/局部索引 + day_limits 重写；零口径变更） |
+| —（H2 知会） | `47df97e` | H2 知会文档：内部域边界门禁 type-only 细化（`reviews/compliance/H2-internal-boundary-gate-refinement-2026-12-15.md`） |
 
 ## 5. H4 复核结论与签署（待 H4 填写）
 
@@ -344,5 +351,5 @@
 - 本包不构成 go-live 签发；AI-1/2/3 的 H3 签发、tushare 授权（owner）等红线事项不因本包闭合。
 - 本轮所有变更在签字前按 `agents/decisions.md` 标注「待 H4 复核」并已按实现落地；若 H4 裁定不通过，回滚点见 §4.4 各 commit 的父提交。
 
-- 生成日期：2026-12-14（Asia/Shanghai）
+- 生成日期：2026-12-14（Asia/Shanghai）；后记：2026-12-15 增补 L221 性能修复（`df9c228`，零口径变更，§4.3 中 ★ 两文件 sha256 已更新）与 H2 知会文档（`47df97e`）。当前 HEAD=`47df97e`。
 
