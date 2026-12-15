@@ -2586,3 +2586,5 @@ Open objectives: ①H3 正式回签 f58 前端快照（A7 已发）②H3 回签�
   - 交替压测 8 轮（theme/overview/limits/summary）全部 200：theme 0.083-0.139s、overview 0.083-0.099s、limits 0.022-0.055s。
 - **本地门禁**：warehouse `289 passed, 2 skipped`；services/market `180 pass / 0 fail`（含 c-end-themes.test.ts 静态守门）；`node infra/ci/check-all.mjs` CHECK_ALL_EXIT=0；`pnpm -r --if-present test` 11 包全绿 PNPM_TEST_EXIT=0（日志 `/tmp/l221-ci.log`）。
 - **边界**：本改动只动性能（索引/CTE 重写），不改任何指标口径与视图输出，不构成 H4 签字；H2 知会门禁细化（85b6e6a）仍挂；生产 `c-end-metrics.sql` 无改动；`services/market` 超时 1000ms 保持不变；pg 侧 `idx_dwd_daily_basic_limit_rows` 的 DDL 与生产已建索引一致，重放 `schema.sql` 为 IF NOT EXISTS 幂等。
+- **ECS 同步**：本地提交 `df9c228` 经 git bundle 同步 `/opt/market-sense/repo`（HEAD=df9c228，porcelain 0）；ECS 重放 `schema.sql` 与 `c-end-themes.sql` 均 RC=0（5 新索引已存在、幂等跳过）；带 normal token 实测 `/v1/c-end/themes/money-sentiment` 200/0.186s、`/overview` 200/0.126s、`/limits/summary` 200/0.030s。
+- **H2 知会材料**：`reviews/compliance/H2-internal-boundary-gate-refinement-2026-12-15.md`（2026-12-15）——85b6e6a 门禁细化的现象/ADR-001 原文依据/行为矩阵/验证/请 H2 裁定 3 问，签核栏留空待 H2 本人填写。
