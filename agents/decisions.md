@@ -2560,3 +2560,29 @@ Open objectives: ①H3 正式回签 f58 前端快照（A7 已发）②H3 回签�
   - 清理：l220-sync / l220-full 容器已删除；5 个 e2e 容器保持正常，ECS `/` 剩余 23G；容器内 `/data/ods` 为临时目录（未持久化）。
 - **口径复核**：fund_nav / fut_settle 字段口径与去重规则仍**待 H4 复核**（已并入 `reviews/data/H4-data-caliber-review-2026-12-14.md` L220 项）；H2 知会门禁细化（`85b6e6a`）。
 - **L0 边界**：以上为生产实测证据，不构成 H4 签字或任何 go-live 签发。
+
+## L220b — ECS 生产 Web 更新至 L220（H5 概览页 research tab 上线，L0 亲跑，2026-12-15）
+
+- **缺口**：ECS 容器 `market-sense-e2e-web-1` 仍停留在镜像 `market-sense-e2e-web:l215c`（2026-12-14 01:58 构建），bundle `index-DHlmDzpV.js` 只有 5 个 tab（`tab-research=0`），L220 的 H5 research tab（d5fc872）未部署。
+- **构建**：`cd /opt/market-sense/repo && docker build -t market-sense-e2e-web:l220 -f web/h5/Dockerfile .`（nohup 后台，BUILD_EXIT=0；层缓存命中约 40s；2 条既有 `VITE_E2E_AUTH_STORAGE_KEY` secrets 构建警告，非失败）。构建上下文含 docs/release 快照与 manifest。
+- **部署**：`docker tag market-sense-e2e-web:l220 market-sense-e2e-web:latest`；`E2E_WEB_PORT=13000 docker compose -f tests/e2e/docker-compose.yml up -d --no-build --force-recreate --no-deps web`（用 13000 规避 socat 占用 3000；COMPOSE_EXIT=0；新容器 `Up (healthy)`，IP 仍 172.18.0.6）；`systemctl restart ms-socat`。
+- **验证**：新 bundle 内 `tab-research=1`、`tab-quote=1`、`tab-index=1`；host `curl http://127.0.0.1:3000/`=200、`/metrics`=200；`http://127.0.0.1:8080/healthz`=200；socat 监听 3000/8080。
+- **回滚**：旧镜像 `market-sense-e2e-web:l215c` 保留；`docker tag market-sense-e2e-web:l215c market-sense-e2e-web:latest && E2E_WEB_PORT=13000 docker compose -f tests/e2e/docker-compose.yml up -d --no-build --force-recreate --no-deps web && systemctl restart ms-socat`。
+- **同轮发现**：带 E2E token（`E2E_AUTH_AUTOSEED=1 python3 tests/e2e/scripts/seed_e2e_identity.py --matrix normal --api-base http://127.0.0.1:8080`，token 存 ECS `/tmp/e2e-token-normal.txt`）实测 C 端 API 暴露慢查询 500（见 L221）。
+
+## L221 — C 端慢查询性能修复（覆盖/局部索引 + day_limits 重写，L0 亲跑，2026-12-15）
+
+- **触发**：用户 m23577「go」后，ECS 生产（带 normal e2e token）实测 `/v1/c-end/themes/money-sentiment` 持续/间歇 500（`Query read timeout`，0.9-1.16s 撞 `services/market/src/plugin.ts:110-121` 的 `query_timeout/statement_timeout=1000ms`），`/v1/c-end/overview`、`/v1/c-end/limits` 冷启首查也 500（1.01-1.07s）；暖态 theme 0.22-0.37s、overview 0.09-0.11s。L77/L214 惯例：**优化视图而不是放宽超时**。
+- **根因**：每行 ~500B 的宽表（daily_basic 57MB / bar 45MB / moneyflow 63MB / fund_nav 74MB）合计 ~300MB > `shared_buffers=128MB`（ECS 2C/1.7GB 内存）；theme 视图每请求读 4376 buffers（35MB），`day_limits` 对全量 117k 行 daily_basic 聚合 + 1152 heap blocks 回表；overview 的 `count(DISTINCT fund_code)` 扫 519,859 行 74MB heap；`fut_settle_latest` 排序走 333 pages。
+- **改动（warehouse 层，零口径变更）**：
+  - `warehouse/serving/c-end-themes.sql`：`day_limits` 重写为 `FROM calendar c LEFT JOIN (SELECT trade_date, COUNT(*) FILTER (WHERE limit_status::numeric IN (2, 3)) ... FROM dwd_daily_basic b LEFT JOIN dim_instrument i USING (instrument_id) WHERE b.limit_status::numeric IN (2, 3, 5, 6) AND NOT COALESCE(i.name ~ '(^|\*)ST', false) GROUP BY trade_date) l ON ...`，外层 `COALESCE(..., 0)` 保底；`limit_up_base` 原样保留。
+  - `warehouse/dwd/schema.sql`：新增 5 个索引——`idx_dwd_moneyflow_td_net_inflow (trade_date, net_inflow_amount)`、`idx_dwd_stock_bar_daily_td_prev_close (trade_date, prev_close, close)`、`idx_dwd_daily_basic_limit_rows (trade_date, instrument_id, limit_status) WHERE (limit_status::numeric) IN (2, 3, 5, 6)`（局部索引）、`idx_dwd_research_fund_nav_code (fund_code)`、`idx_dwd_research_fut_settle_latest (trade_date DESC, ingested_at DESC, futures_code) WHERE settlement_price IS NOT NULL`（局部索引）。
+  - `warehouse/tests/test_dwd_indexes.py`：INDEX 正则支持局部索引 WHERE；expected 增 5 条；新增 `test_l221_partial_index_predicates_present`、`test_l221_theme_view_filters_limit_rows_before_aggregate`。
+- **关键发现**：表达式索引 `((limit_status)::numeric)` **无法**走 index-only scan；改为普通列 key + 部分谓词的局部索引后，`IN (2, 3)` 与 `IN (2, 3, 5, 6)` 均走 `Index Only Scan`（Heap Fetches: 0、15 buffers）。建完索引须 `VACUUM (ANALYZE)` 相关表以维持 index-only scan。
+- **等价性**：ECS 生产 21 个交易日 theme 市场级输出 `old_counts`（旧 day_limits 语义）vs 新视图逐日 diff = 0（OLD_ROWS=21 NEW_ROWS=21）；样本 2026-12-11|57|6、12-10|61|1、12-09|53|8、12-08|108|4、12-07|51|45。day_limits 只过滤掉对 2/3/5/6 计数贡献恒为 0 的非涨跌停行；唯一理论差异（某日全市场每行都是 ST：旧版该日缺行 vs 新版 0/0）生产不可能出现。
+- **ECS 生效与实测**：5 索引已建（`idx_dwd_daily_basic_limit_rows` 15 页/120kB；`fund_nav_code` 532 页/4.2MB；`fut_settle_latest` 105 页/840kB；旧表达式索引 `idx_dwd_daily_basic_limit_td_inst` 已 DROP）；新版 `c-end-themes.sql` 已应用（APPLY_EXIT=0）；VACUUM ANALYZE 后 relallvisible=7303/7303。
+  - theme EXPLAIN 275.9ms/4376 buffers → **107.03ms/1708 buffers**；overview 122.20ms/2252 buffers，`fut_settle_latest` 0.061ms（原 6.3ms/333 pages）。
+  - PG 重启冷启：theme 首查 **200 0.249s**（原 500 1.008s），后续 0.185/0.113/0.090s；overview 首查 **200 0.224s**（原 500 1.07s），后续 0.083/0.089s。
+  - 交替压测 8 轮（theme/overview/limits/summary）全部 200：theme 0.083-0.139s、overview 0.083-0.099s、limits 0.022-0.055s。
+- **本地门禁**：warehouse `289 passed, 2 skipped`；services/market `180 pass / 0 fail`（含 c-end-themes.test.ts 静态守门）；`node infra/ci/check-all.mjs` CHECK_ALL_EXIT=0；`pnpm -r --if-present test` 11 包全绿 PNPM_TEST_EXIT=0（日志 `/tmp/l221-ci.log`）。
+- **边界**：本改动只动性能（索引/CTE 重写），不改任何指标口径与视图输出，不构成 H4 签字；H2 知会门禁细化（85b6e6a）仍挂；生产 `c-end-metrics.sql` 无改动；`services/market` 超时 1000ms 保持不变；pg 侧 `idx_dwd_daily_basic_limit_rows` 的 DDL 与生产已建索引一致，重放 `schema.sql` 为 IF NOT EXISTS 幂等。

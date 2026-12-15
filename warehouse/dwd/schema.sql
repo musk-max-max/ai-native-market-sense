@@ -907,3 +907,23 @@ CREATE INDEX IF NOT EXISTS idx_dwd_research_margin_detail_inst_trade
     ON dwd_research_margin_detail (instrument_id, trade_date DESC);
 CREATE INDEX IF NOT EXISTS idx_dwd_research_stk_holdernumber_inst_report
     ON dwd_research_stk_holdernumber (instrument_id, report_end_date DESC);
+-- L221（2026-12-15）C 端慢查询第二波性能索引（生产实测；仍保持 query_timeout/statement_timeout=1000ms 不放宽）：
+-- 根因：每行 ~500B 的宽表（daily_basic 57MB / bar 45MB / moneyflow 63MB / fund_nav 74MB）合计 ~300MB
+--       > shared_buffers 128MB（ECS 2C 1.7GB 内存），视图全表扫/回表读页量大（30k+ buffers），冷缓存下
+--       0.9-1.1s 撞 1000ms → /v1/c-end/themes/money-sentiment 持续/间歇 500、overview 首查 500。
+-- 方案：让 C 端热点视图走 index-only scan / 局部索引——theme 每请求读页 4376→1708，overview 2252；
+--       冷启（PG 重启后首查）：theme 1.01s(500)→0.25s(200)、overview 1.01s→0.22s，暖态 80-130ms。
+-- 1) theme 市场级日序列：day_bars → (trade_date, prev_close, close) 覆盖索引；day_flow →
+--    (trade_date, net_inflow_amount) 覆盖索引；day_limits / limit_up_base 只扫涨跌停行——部分索引
+--    WHERE (limit_status::numeric) IN (2, 3, 5, 6)（15 页 / ~2.5k 行）index-only scan，替代全量
+--    117k 行 daily_basic 聚合与 1152 heap blocks 回表。
+-- 2) overview：research.fund_nav_count 的 count(DISTINCT fund_code) 走 (fund_code) index-only scan
+--    （519,859 行 / 74MB heap → 4.3MB 索引）；research.fut_settle_latest 走部分索引
+--    (trade_date DESC, ingested_at DESC, futures_code) WHERE settlement_price IS NOT NULL（<1ms）。
+-- 等价性：theme 市场级 21 个交易日输出与旧实现逐行 diff 为 0（day_limits 只过滤掉对 2/3/5/6 计数
+-- 贡献恒为 0 的非涨跌停行；唯一理论差异「某日全市场每行都是 ST」旧版无该日 vs 新版 0/0，生产不可能出现）。
+CREATE INDEX IF NOT EXISTS idx_dwd_moneyflow_td_net_inflow ON dwd_moneyflow (trade_date, net_inflow_amount);
+CREATE INDEX IF NOT EXISTS idx_dwd_stock_bar_daily_td_prev_close ON dwd_stock_bar_daily (trade_date, prev_close, close);
+CREATE INDEX IF NOT EXISTS idx_dwd_daily_basic_limit_rows ON dwd_daily_basic (trade_date, instrument_id, limit_status) WHERE (limit_status::numeric) IN (2, 3, 5, 6);
+CREATE INDEX IF NOT EXISTS idx_dwd_research_fund_nav_code ON dwd_research_fund_nav (fund_code);
+CREATE INDEX IF NOT EXISTS idx_dwd_research_fut_settle_latest ON dwd_research_fut_settle (trade_date DESC, ingested_at DESC, futures_code) WHERE settlement_price IS NOT NULL;

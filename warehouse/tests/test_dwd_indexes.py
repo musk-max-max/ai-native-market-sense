@@ -19,7 +19,8 @@ CEND_METRICS = ROOT / "warehouse" / "serving" / "c-end-metrics.sql"
 CEND_THEMES = ROOT / "warehouse" / "serving" / "c-end-themes.sql"
 
 INDEX = re.compile(
-    r"CREATE INDEX IF NOT EXISTS (idx_\w+)\s+ON\s+(\w+)\s*\(([^)]*)\);",
+    # L221：列清单之后允许带 WHERE 谓词（部分索引），列清单本身仍要求无嵌套括号。
+    r"CREATE INDEX IF NOT EXISTS (idx_\w+)\s+ON\s+(\w+)\s*\(([^;]*?)\)\s*(?:WHERE\s+[^;]*?)?;",
     re.S,
 )
 CREATE_TABLE = re.compile(r"CREATE TABLE IF NOT EXISTS (\w+) \(")
@@ -50,6 +51,12 @@ def test_all_expected_indexes_present() -> None:
         "idx_dwd_dc_index_trade_date": ("dwd_dc_index", "trade_date"),
         "idx_dwd_stk_limit_trade_date": ("dwd_stk_limit", "trade_date"),
         "idx_dwd_index_member_all_inst": ("dwd_index_member_all", "instrument_id, snapshot_date DESC"),
+        # L221（2026-12-15）C 端慢查询性能索引（覆盖索引 / 局部索引）。
+        "idx_dwd_moneyflow_td_net_inflow": ("dwd_moneyflow", "trade_date, net_inflow_amount"),
+        "idx_dwd_stock_bar_daily_td_prev_close": ("dwd_stock_bar_daily", "trade_date, prev_close, close"),
+        "idx_dwd_daily_basic_limit_rows": ("dwd_daily_basic", "trade_date, instrument_id, limit_status"),
+        "idx_dwd_research_fund_nav_code": ("dwd_research_fund_nav", "fund_code"),
+        "idx_dwd_research_fut_settle_latest": ("dwd_research_fut_settle", "trade_date DESC, ingested_at DESC, futures_code"),
     }
     actual = _indexes()
     for name, (table, cols) in expected.items():
@@ -85,3 +92,27 @@ def test_indexes_are_idempotent() -> None:
     assert len(statements) == len(_indexes()), f"索引语句数 {len(statements)} != 解析到 {len(_indexes())}"
     for stmt in statements:
         assert "IF NOT EXISTS" in stmt.upper(), f"非幂等索引语句：{stmt}"
+
+
+def test_l221_partial_index_predicates_present() -> None:
+    """L221：涨跌停局部索引与 fut_settle_latest 局部索引的谓词必须与视图查询逐字匹配。"""
+    text = _schema_text()
+    assert (
+        "CREATE INDEX IF NOT EXISTS idx_dwd_daily_basic_limit_rows ON dwd_daily_basic "
+        "(trade_date, instrument_id, limit_status) WHERE (limit_status::numeric) IN (2, 3, 5, 6);"
+    ) in text
+    assert (
+        "CREATE INDEX IF NOT EXISTS idx_dwd_research_fut_settle_latest ON dwd_research_fut_settle "
+        "(trade_date DESC, ingested_at DESC, futures_code) WHERE settlement_price IS NOT NULL;"
+    ) in text
+
+
+def test_l221_theme_view_filters_limit_rows_before_aggregate() -> None:
+    """防回归：day_limits 不得回到对全量 117k 行 daily_basic 聚合（L221，生产 128ms / 57MB 扫描）。"""
+    themes = CEND_THEMES.read_text(encoding="utf-8")
+    day_limits = re.search(r"day_limits AS \((.*?)\n\),", themes, re.S)
+    assert day_limits is not None, "缺少 day_limits CTE"
+    body = day_limits.group(1)
+    assert "FROM calendar c" in body, "day_limits 必须由 calendar LEFT JOIN 保底（不丢无涨跌停行交易日）"
+    assert "WHERE b.limit_status::numeric IN (2, 3, 5, 6)" in body, "day_limits 必须先过滤到涨跌停行再计数"
+    assert "COALESCE(l.limit_up_count, 0)" in body and "COALESCE(l.limit_down_count, 0)" in body

@@ -122,6 +122,10 @@ COMMENT ON VIEW serving.v_cend_theme_valuation_price IS
 -- 4832kB，实测 2028ms，撞 query_timeout=1000ms → 端点间歇 500）。改为 limit_up_base
 -- 先 WHERE limit_status IN (2,3) 再开窗（~1900 行），实测 190-252ms；输出经生产
 -- 21 个交易日逐行 diff 验证与旧实现完全一致。
+-- L221（2026-12-15）性能：day_limits 改为只扫涨跌停行（2/3/5/6）再按 calendar 保底，
+-- 消除对 11.7 万行 daily_basic 的全表聚合；day_bars / day_flow 走覆盖索引
+-- （trade_date, prev_close, close）/（trade_date, net_inflow_amount）index-only scan。
+-- 输出仍以生产 21 个交易日基线逐行 diff 验证与旧实现完全一致。
 -- ============================================================
 CREATE OR REPLACE VIEW serving.v_cend_theme_sentiment_market AS
 WITH calendar AS (
@@ -168,13 +172,24 @@ day_limits AS (
     -- quote.limit_up_count / quote.limit_down_count）以及涨跌停页（v_cend_limit_ladder_market）
     -- 一律排除 ST / *ST。同一交易日三页必须同数字（61 vs 57 的跨页差异会被当 bug）。
     -- 排除数由概览的 quote.limit_st_excluded_count 显式披露，此处不静默过滤。
-    SELECT b.trade_date,
-           COUNT(*) FILTER (WHERE b.limit_status::numeric IN (2, 3)) AS limit_up_count,
-           COUNT(*) FILTER (WHERE b.limit_status::numeric IN (5, 6)) AS limit_down_count
-    FROM dwd_daily_basic b
-    LEFT JOIN dim_instrument i USING (instrument_id)
-    WHERE NOT COALESCE(i.name ~ '(^|\*)ST', false)
-    GROUP BY b.trade_date
+    -- L221（2026-12-15）性能：只对涨跌停行（limit_status::numeric IN (2,3,5,6)，约 2.5k 行）
+    -- 过滤+计数，再用 calendar LEFT JOIN 保底补 0/0；旧实现对全量 11.7 万行 daily_basic 聚合
+    -- （实测 128ms / 全表扫 57MB）。非 2/3/5/6 行对两个 FILTER 计数贡献恒为 0，逐日结果等价
+    -- （仅当某交易日全市场每一行都是 ST 时旧版无该日、新版 0/0；生产不可能出现）。
+    SELECT c.trade_date,
+           COALESCE(l.limit_up_count, 0) AS limit_up_count,
+           COALESCE(l.limit_down_count, 0) AS limit_down_count
+    FROM calendar c
+    LEFT JOIN (
+        SELECT b.trade_date,
+               COUNT(*) FILTER (WHERE b.limit_status::numeric IN (2, 3)) AS limit_up_count,
+               COUNT(*) FILTER (WHERE b.limit_status::numeric IN (5, 6)) AS limit_down_count
+        FROM dwd_daily_basic b
+        LEFT JOIN dim_instrument i USING (instrument_id)
+        WHERE b.limit_status::numeric IN (2, 3, 5, 6)
+          AND NOT COALESCE(i.name ~ '(^|\*)ST', false)
+        GROUP BY b.trade_date
+    ) l ON l.trade_date = c.trade_date
 ),
 day_bars AS (
     SELECT trade_date,
