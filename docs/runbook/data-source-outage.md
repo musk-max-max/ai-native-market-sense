@@ -12,7 +12,7 @@
 
 1. Alertmanager 收到 `DataSourceUnavailable`（tushare 连续 5 分钟成功率 < 90%）。
 2. `market_quote_age_seconds` > 300s，或盘中行情 P95 延迟 > 300ms 持续 10 分钟。
-3. ingest 的 `ingest_records_total{status="error"}` 速率突增，或 worker 日志出现 `429`、`5xx`、`timeout`、`积分不足`。
+3. ingest 的 `ingest_records_total{status="error"}` 速率突增，或 ingest 日志（ADR-003 的 seed Job 容器日志：`kubectl -n <ns> logs job/<release>-seed`）出现 `429`、`5xx`、`timeout`、`积分不足`。
 4. 15:15 后 `DailyCloseRefreshMissed`（收盘刷新任务 15 分钟未成功）。
 5. 上线后 `StalePageNotMarked` 触发：页面数据已超 15 分钟但 `market_page_stale_flag=0`（这是 C2=A 的违规状态，必须当 P1 处理）。
 

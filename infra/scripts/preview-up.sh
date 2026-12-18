@@ -31,7 +31,7 @@ echo "▶ [2/2] Helm：release ${RELEASE}（deployment_uid=${DEPLOYMENT_UID}）"
 helm upgrade --install "${RELEASE}" "${CHART_DIR}" \
   -n "${NAMESPACE}" -f "${CHART_DIR}/values-preview.yaml" \
   --set "image.api.tag=${IMAGE_TAG}" \
-  --set "image.worker.tag=${IMAGE_TAG}" \
+  --set "image.ingest.tag=${IMAGE_TAG}" \
   --set "preview.prNumber=${PR_NUMBER}" \
   --set "config.DEPLOYMENT_UID=${DEPLOYMENT_UID}" \
   --atomic --wait --timeout 5m --history-max 5

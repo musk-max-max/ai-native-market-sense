@@ -443,7 +443,7 @@ STK_HOLDERNUMBER_COLUMNS = (
 STK_HOLDERNUMBER_PK = ("instrument_id", "announced_at", "report_end_date")
 
 #: L220：公募基金净值（源无收益率字段 → 两收益列恒 NULL；schema 无 fetched_at 列）。
-#: PK (fund_code, announced_at=nav_date)；同 (ts_code, nav_date) 源侧多行由适配层
+#: PK (fund_code, announced_at=nav_date)；同 (代码, nav_date) 源侧多行由适配层
 #: canonical 完全重复去重后落库。
 FUND_NAV_COLUMNS = (
     "fund_code",

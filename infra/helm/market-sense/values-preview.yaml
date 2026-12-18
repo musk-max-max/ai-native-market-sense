@@ -7,7 +7,7 @@ global:
 image:
   api:
     tag: pr
-  worker:
+  ingest:
     tag: pr
 
 api:
@@ -53,7 +53,8 @@ autoscaling:
 preview:
   prNumber: 0
 
-worker:
-  replicaCount: 1
+# ADR-003：preview 也不跑常驻 worker；seed Job 默认关闭（fixture/mock，不连生产凭据）。
+seed:
+  enabled: false
   persistence:
     size: 5Gi

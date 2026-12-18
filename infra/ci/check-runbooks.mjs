@@ -32,10 +32,14 @@ const REQUIRED_SECTIONS = ['症状', '影响', '判断', '止血', '升级', '�
 const SEVERITIES = new Set(['critical', 'warning', 'info']);
 const AI_SIGNALS = ['token_cost', 'output_anomaly', 'human_takeover', 'model_drift'];
 
+// exFAT/HFS 外接盘上的苹果 AppleDouble 元数据（._xxx）会随每次写入再生；
+// 它不是文档、也不是告警规则，扫进来只会制造假红（曾把 ._ingest-seed-rerun.md 判成缺段落）。
+const isAppleDouble = (name) => name.startsWith('._');
+
 function listFiles(dir, filter) {
   try {
     return readdirSync(dir, { withFileTypes: true })
-      .filter((entry) => entry.isFile() && filter(entry.name))
+      .filter((entry) => entry.isFile() && !isAppleDouble(entry.name) && filter(entry.name))
       .map((entry) => join(dir, entry.name))
       .sort();
   } catch {

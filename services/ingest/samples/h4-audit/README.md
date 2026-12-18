@@ -45,8 +45,11 @@ PYTHONPATH=src python -m market_ingest sync-instruments --source csv \
 
 ## 环境事实（H4 问的 manifest 落盘前提）
 
-`infra/helm/market-sense/templates/deployment-worker.yaml`：worker 容器
-`readOnlyRootFilesystem: true`，只挂 `/tmp` emptyDir，无 PVC。**因此生产 manifest
+`infra/helm/market-sense/templates/seed-job.yaml`（ADR-003 一次性 seed Job，取代已删除的常驻
+`deployment-worker.yaml`）：容器 `readOnlyRootFilesystem: true`，`/tmp` 为 emptyDir，**审计目录 `/data`
+挂 PVC `*-seed-data`**（`helm.sh/resource-policy: keep`，卸载 release 也不删证据卷）。**因此生产 manifest
 不能放容器内 `var/audit`（重启即丢、不是审计证据）**，必须 PVC 或对象存储；
 本地/CI/compose 用仓库内或挂载卷可以。A1 侧已把 manifest root 做成显式参数
-（`--manifest-root` / `imports.manifest_root`），落盘容器由 A13 决定。
+（`--manifest-root` / `imports.manifest_root`）；生产脚本 `production-sync.sh` 显式传
+`--manifest-root "${AUDIT_MANIFEST_ROOT:-/data/audit}"`，chart 同时注入 `INGEST_STRICT_AUDIT_ROOT=1`
+让进程侧在 manifest root 落在容器 rootfs 时直接拒绝启动写入。

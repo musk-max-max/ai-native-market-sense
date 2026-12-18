@@ -1,6 +1,6 @@
 apiVersion: v2
 name: market-sense
-description: market-sense-h5 · AI-native A 股 market sense H5（api + worker）
+description: market-sense-h5 · AI-native A 股 market sense H5（api + 一次性 seed Job）
 type: application
 version: 0.1.0
 appVersion: "0.1.0"

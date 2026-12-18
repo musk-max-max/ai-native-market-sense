@@ -1,6 +1,6 @@
 # ADR-001 契约标准：OpenAPI 3.1 单一真源
 
-- **状态**：Accepted（依据 agents/decisions.md 决策 #1，人类 2026-11-03 拍板）；**H2 签字**：PENDING（门禁=契约规范 H2，随 PR 书面签字）
+- **状态**：Accepted（依据 agents/decisions.md 决策 #1，人类 2026-11-03 拍板）；**H2 签字**：已签（2026-12-15，H2 休眠，由 L0 依 owner 授权 m24068 代签；见 agents/decisions.md «OWNER-AUTH»，正文 D4/D7 补充注记）
 - **起草**：A0 arch-contract（2026-11-04）；**批准人**：H2；**影响面**：A1/A2/A3/A4/A7/A8/A11/A12/A13
 - **关联**：决策 #1（契约单一真源）、#2（单仓 + ownership）、#4（canonical 模型 / instrument_id）、#5（三入口一判定点）、#8（P0 范围）、C2（不做盘中实时）、F1（tushare 授权未定）
 

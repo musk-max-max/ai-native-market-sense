@@ -16,6 +16,7 @@ const steps = [
   ['DB bootstrap 静态校验', ['infra/ci/check-db-bootstrap.mjs']],
   ['授权配置 fail-closed', ['infra/ci/check-entitlement-config.mjs']],
   ['网络边界 / ingress 暴露面', ['infra/ci/check-network-policy.mjs']],
+  ['ADR-003 seed Job 守卫（无常驻 worker）', ['infra/ci/check-seed-job.mjs']],
   ['仓库卫生（秘密/状态/超大文件）', ['infra/ci/check-repo-hygiene.mjs']],
   ['证据包 manifest（H5-R19）', ['infra/ci/check-evidence-manifest.mjs']],
   ['容器内 POSIX 可执行性（ECS db-migrate）', ['infra/ci/check-posix-scripts.mjs']],

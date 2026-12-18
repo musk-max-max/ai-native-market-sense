@@ -11,8 +11,11 @@ image:
     tag: "0.1.0"
     digest: ""
     pullPolicy: IfNotPresent
-  worker:
-    repository: worker
+  # ADR-003：P0 的 worker 形态 = one-shot seed job，不是常驻进程。
+  # 这里指向真正存在的 ingest 镜像（services/ingest/Dockerfile.prod）；
+  # 历史上 values 里的 image.worker 指向一个从未构建过的 worker 镜像，已删除。
+  ingest:
+    repository: ingest
     tag: "0.1.0"
     digest: ""
     pullPolicy: IfNotPresent
@@ -51,9 +54,25 @@ api:
   tolerations: []
   affinity: {}
 
-worker:
-  replicaCount: 1
-  # H4 m00992：审计产物必须持久化（emptyDir 会在 pod 重建时丢 = 无法回指条款）。
+# ADR-003：P0 的 worker 形态 = one-shot seed job（ingest-once），不是常驻进程。
+# 因此这里没有 Deployment/CronJob/replicaCount —— 只有一个可选的一次性 Job：
+#   enabled=true 时由 helm hook（post-install/post-upgrade）在部署后跑一次，
+#   restartPolicy=Never、backoffLimit 有界（默认 0 = 不自动重试，失败由人重跑），
+#   跑完即结束；下一次部署前由 hook-delete-policy 清掉上一次的 Job 以免同名冲突。
+# 触发是显式动作（ADR-003「触发」三条途径之一），默认关闭；deploy.sh 用 SEED_ON_DEPLOY=1 打开。
+seed:
+  enabled: false
+  # 一次性 Job 的 Pod 必须能跑完整个 ingest（sync-instruments→bars→research→warehouse.load），
+  # 默认 1h；超时即判失败（activeDeadlineSeconds），不会无限挂住。
+  activeDeadlineSeconds: 3600
+  # 有界重试：0 = 不做任何自动重试（ADR-003「不引入基于时间的自动重试」）；
+  # 设 >0 只影响同一个 Job 内的容器重启次数，仍不产生新的调度周期。
+  backoffLimit: 0
+  # PG_DSN / TUSHARE_TOKEN 只从 Secret 注入，不写进 values（仓库卫生门禁禁 .env 明文）。
+  # seed.enabled=true 时必须给出 secretName，否则模板渲染直接失败（fail-closed）。
+  secretName: ""
+  # H4 m00992/m01335：审计 manifest 必须持久化（emptyDir 会在 Pod 重建时丢 = 无法回指条款）。
+  # 与 services/ingest 的 --manifest-root 同一路径；INGEST_STRICT_AUDIT_ROOT=1 让进程自己也拒绝 rootfs。
   persistence:
     enabled: true
     # 显式 storageClass；生产覆盖为集群实际 StorageClass（不允许隐式依赖默认类）。
@@ -61,8 +80,21 @@ worker:
     accessMode: ReadWriteOnce
     size: 20Gi
   env:
+    # 写 /data/audit（挂 seed-data PVC），并用 INGEST_STRICT_AUDIT_ROOT 强制进程侧 fail-closed。
     AUDIT_MANIFEST_ROOT: /data/audit
-    REQUIRE_DURABLE_ROOT: "true"
+    INGEST_STRICT_AUDIT_ROOT: "1"
+    SYNC_LOOKBACK_DAYS: "30"
+    # H4 m00801：审计事件必须有操作人，production-sync.sh 缺它直接失败。
+    # K8s 里操作人 = 作业名（显式人工触发），不是默认值蒙混。
+    DATA_IMPORT_OPERATOR: "helm-seed-job"
+  # H5-R10：seed 要拉上游数据，而集群默认 egress 拒绝（networkPolicy.externalEgress 为空）。
+  # 这里单独声明 seed Pod 的出站；空列表 = 仍然拒绝（fail-closed），
+  # 真跑时必须显式给出上游端点 CIDR，例如 tuaremax.top 的 /32 + 443。
+  #   egress:
+  #     externalEgress:
+  #       - { cidr: "203.0.113.10/32", port: 443 }
+  egress:
+    externalEgress: []
   resources:
     requests:
       cpu: 100m

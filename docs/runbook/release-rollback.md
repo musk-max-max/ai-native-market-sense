@@ -51,7 +51,7 @@ infra/scripts/rollback.sh dev market-sense
 - **执行人**：A13（唯一）；**批准人**：H5（唯一）。生产回滚/发布缺 H5 书面确认 → `rollback.sh` 直接拒绝（`APPROVAL_REF`）；A13 不自批。
 - **谁在什么条件下执行**：`RollbackExceededFiveMinutes` / `ServiceDown` / 发布后 30min 燃烧率 >14.4× → A13 立即回滚；含不可逆迁移 → 不回滚，转前滚修复并升级 H5。
 - **降级阈值**：5min 未恢复 → 升级 H5 + lead，切只读降级；交易时段 9:15–15:00 非紧急发布一律冻结。
-- **入口进程约束**（A11 断言）：健康端口未监听 / 进程退出码非 0 必须由 readiness/liveness 阻断流量，**不得**由 entrypoint 兜底成「500 继续跑」。Helm 不覆盖 command/args（仅 worker 指定 `node dist/worker.js`），镜像行为以 A3 Dockerfile 为准。
+- **入口进程约束**（A11 断言）：健康端口未监听 / 进程退出码非 0 必须由 readiness/liveness 阻断流量，**不得**由 entrypoint 兜底成「500 继续跑」。Helm 只对 `api` Deployment 使用镜像自带 entrypoint（不覆盖 command/args）；**ADR-003 起 chart 里没有常驻 worker**，一次性 `seed` Job 的 command 固定为 `/app/services/ingest/scripts/production-sync.sh`，其失败即 Job 失败（`backoffLimit: 0`，不自动重试），由人按 [seed 重跑 runbook](</Volumes/SHANSHENG/ainative/docs/runbook/ingest-seed-rerun.md>) 处理。
 - **证据包**：四样证据（本 runbook、具名值班表、寻呼实测回执、staging 15min 自动降级演练）按 RB-ENT-001「证据包」一次性交齐，缺一按未提交。
 
 ## 升级

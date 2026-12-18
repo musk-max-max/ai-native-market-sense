@@ -10,4 +10,14 @@ API 镜像: {{ include "market-sense.image" (dict "registry" .Values.global.imag
 回滚（≤5min，A13 执行、H5 批准）:
   infra/scripts/rollback.sh {{ .Values.global.environment }} {{ .Release.Name }}
 
+{{- if .Values.seed.enabled }}
+Seed（ADR-003：一次性 ingest Job，非常驻 worker）:
+  Job: {{ include "market-sense.fullname" . }}-seed（restartPolicy=Never，backoffLimit={{ .Values.seed.backoffLimit }}）
+  审计 manifest 落在 PVC {{ include "market-sense.fullname" . }}-seed-data（保留卷，卸载不删）
+  看结果: kubectl -n {{ .Release.Namespace }} logs job/{{ include "market-sense.fullname" . }}-seed
+  失败重跑: 按 docs/runbook/ingest-seed-rerun.md（幂等；第二个实例非 0 退出）
+{{- else }}
+Seed: 未启用（P0 默认不自动刷新；需要 seed 时 --set seed.enabled=true --set seed.secretName=<Secret>）
+{{- end }}
+
 值班：告警全部绑定 runbook，见 docs/runbook/README.md

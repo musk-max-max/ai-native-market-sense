@@ -7,6 +7,8 @@ build/
 coverage/
 *.tsbuildinfo
 .DS_Store
+# 苹果 AppleDouble 元数据（exFAT/HFS 外接盘上随每次写入再生，不是仓库内容）
+._*
 *.log
 .env
 .env.*

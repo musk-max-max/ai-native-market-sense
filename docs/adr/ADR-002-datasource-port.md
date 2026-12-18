@@ -1,6 +1,6 @@
 # ADR-002 数据源端口与 canonical 内部模型
 
-- **状态**：Accepted（依据 agents/decisions.md 决策 #3「数据 Python + 模块化单体」、#4「六边形端口 + canonical 模型 + 20 条 conformance」）；**H2 签字**：PENDING（随 PR；跨域数据模型变更门禁同属 H2/H4）
+- **状态**：Accepted（依据 agents/decisions.md 决策 #3「数据 Python + 模块化单体」、#4「六边形端口 + canonical 模型 + 20 条 conformance」）；**H2 签字**：已签（2026-12-15，H2 休眠，由 L0 依 owner 授权 m24068 代签；见 agents/decisions.md «OWNER-AUTH»；H4 数据口径复核见 reviews/data/H4-data-caliber-review-2026-12-14.md）
 - **起草**：A0 arch-contract（2026-11-04）；**批准人**：H2（数据口径 H4 会签）；**影响面**：A1（ingest/adapters）、A2（warehouse/quality）、A3（market/fundamental 读侧）、A11（conformance）、A13（CI/调度）、A14（限流/配置）
 - **版本**：v1.3（2026-11-04，v1.1 增补 `get_adj_factors` 为一等方法；v1.2 依 Lead m00443 将正常档错误判定顺序改为「存在性 404 → entitlement 403 → 取数 404」；v1.3 依 H4 m02334 补受限/降级档例外：`resolution.blocked` 时 403 短路、不读 serving、不泄露存在性，P1 临时语义，F1 后恢复 404 优先，与 shared 0.2.2 对齐；变更须 A0 评审 + H4/H2 按跨域模型门禁）
 - **关联**：决策 #1（契约真源）、#3（Python 数据侧）、#4（canonical + instrument_id）、C2（收盘后 ≤15min）、F1（tushare 商用授权未定）、decisions.md L1（tushare 标识豁免范围）、L3（复权因子归一，待 H4 会签）、L5（adj_factors 一等方法）、L7/L8（ODS 停牌证据行/prev_close，A1 执行）、ADR-001（契约标准）

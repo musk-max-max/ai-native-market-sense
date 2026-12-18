@@ -12,7 +12,7 @@
 //      公开 generated/* 里不得出现内部域 path key，ApiPaths 只由 market/fundamental/watchlist 组成。
 //
 // 零依赖；`--self-test` 用内存夹具自检（防止脚本静默失效）。CI 与 `pnpm ci:all` 都跑。
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
@@ -112,7 +112,7 @@ export function parsePathKeys(yamlText) {
       continue;
     }
     if (inPaths) {
-      if (/^\S/.test(line) || /^  [A-Za-z_][\w-]*:\s*/.test(line)) {
+      if (/^\S/.test(line) || /^ {2}[A-Za-z_][\w-]*:\s*/.test(line)) {
         inPaths = false;
         continue;
       }

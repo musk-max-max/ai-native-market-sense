@@ -2,6 +2,11 @@
 
 > 本文件只写**我本人执行过命令验证过**的事实。agent 自报未复核的，标注「自报」。
 
+> **2026-12-18 增补**：正文是 2026-11-04 的历史快照，**原样保留不改写**（它是当时的事实）。
+> 其中已被后续工作推翻的判断（「仓无 git remote」「CI 从未在真实 runner 跑过」「E2E 11 passed」等）
+> 一律在文末「§2026-12 状态增补」中按「旧结论 → 当前事实 → 证据」三列更正。
+> **读当前状态请直接跳到文末，不要只读正文。**
+
 ## 一、当前可运行的东西
 
 | 层 | 状态 | 证据 |
@@ -17,7 +22,7 @@
 
 1. **M2 演示用的是合成数据。** 截图里 `SSE:600519` 收盘 10.30，来自 `data/golden/p0_bars20.yaml:32`；真实 2024-01-04 收盘约 1685。M2 证明的是**链路通 / 契约一致 / 护栏生效**，不证明数据正确。
 2. **F1 数据授权未取得**（时间盒 2026-11-12）。当前 `entitlement.tier=internal_eval`，C 端不渲染行情。11-12 后仍未取得 → 服务端拒答，不是降级。
-3. **CI 从未在真实 runner 跑过**（仓无 git remote）。5 个 workflow 只过 actionlint；`helm` 渲染与 oasdiff 破坏性 diff 两处 skip 属环境缺件。
+3. ~~**CI 从未在真实 runner 跑过**（仓无 git remote）。5 个 workflow 只过 actionlint；`helm` 渲染与 oasdiff 破坏性 diff 两处 skip 属环境缺件。~~ **已过时（2026-12-18 更正）**：仓已有 `origin`（github.com:musk-max-max/ai-native-market-sense）与 `ecs` 两个 remote，origin/main = `b0499ef`（2026-11-24）；本地 main 领先 origin 32 个提交。workflow 从 5 个增至 7 个 job 组，见文末 §2026-12 增补。
 
 ## 三、11-12 门禁（8 + 4 条，H5 按此签）
 
@@ -36,8 +41,8 @@
 
 ## 五、等用户决定
 
-1. **11-12 授权主体**：以哪个主体签、有没有资质。
-2. **是否接 git remote**：不接则 CI 永远「未验证」，H5 不签发布。
+1. **11-12 授权主体**：以哪个主体签、有没有资质。→ **仍未决**（2026-12-18 复核：仍是 go-live 卡点 G1，tushare 授权三件 0/3，属 owner）。
+2. **是否接 git remote**：不接则 CI 永远「未验证」，H5 不签发布。→ **已决（接）**：`origin` 与 `ecs` 均已配置，origin/main 已推到 `b0499ef`；但**本地 main 领先 32 个提交未推**，见文末 §2026-12 增补。
 
 ## 五、今天新增的裁定（`agents/decisions.md`）
 
@@ -108,3 +113,66 @@
 **未决（等用户）**：11-12 授权主体 A/B/C（不说按 C 推进）；git remote（无则 H1 判 P0「未发布」）；docker 装不装（m00604/m00697）；子 agent 模型改 sense/glm（m04157，无直接接口）。
 
 **本机真栈**：PG16@55432（`.state/pgdata`，db `market_sense`，002 迁移已跑完）；API/Web 已停；磁盘 228Gi 剩 ~10Gi。
+
+---
+
+## 2026-12 状态增补（2026-12-18，Lead 亲验）
+
+> 本节是 2026-11-04 快照的更正与补充。格式：**旧结论 → 当前事实 → 证据**。
+> 未标注「自报」的都是本节作者在本工作区（`/Volumes/SHANSHENG/ainative`，HEAD `5c85c06`）亲跑命令得到的结果。
+
+### 1. 正文已被推翻的判断
+
+| 旧结论（2026-11-04） | 当前事实（2026-12-18） | 证据 |
+|---|---|---|
+| 仓无 git remote，P0 记「未发布」（L78） | 已配 `origin`（`git@github.com:musk-max-max/ai-native-market-sense.git`）与 `ecs`（`lyuddu@47.120.16.239:/opt/market-sense`）；`origin/main` = `b0499ef`（2026-11-24 14:50） | `git remote -v`、`git ls-remote --heads origin` |
+| CI 从未在真实 runner 跑过 | **仍无法从本机核验**：本机无 `gh` CLI、无 GitHub token，拿不到 Actions 运行记录；只能确认 workflow 已存在且本地静态门禁全过。**不得据此写「CI 通过」** | `command -v gh` 无输出 |
+| 本地 main = 唯一分支且未推送 | 本地 main 领先 `origin/main` **32 个提交**（`b0499ef` 是 `main` 的祖先）；即 2026-11-24 之后 32 个提交从未推到 origin | `git rev-list --left-right --count origin/main...main` → `0 32` |
+| E2E 11 passed / 1 skipped | 本次未复跑（本机无 docker）；结论状态不变，仍属「仅本机真栈验证过」 | `docker` 命令不存在 |
+| ECS 部署状态 | 本次未能复核：`ssh ecs` 返回 `Permission denied (publickey)`（本机 `id_ed25519` 被拒），无凭据可确认 `/opt/market-sense/repo` 当前 HEAD 与容器状态 | `ssh -v ecs` 日志 |
+
+### 2. 当前可运行的东西（本工作区亲跑，2026-12-18）
+
+| 项 | 结果 | 命令 |
+|---|---|---|
+| 类型检查 | **10 个 workspace 工程全过** | `pnpm run typecheck` → `TYPECHECK_EXIT=0` |
+| 包级单测 | **509 passed / 0 fail**（8 个 `node --test` 包 + ingest pytest 258） | `pnpm run test` → `TEST_EXIT=0` |
+| warehouse | **289 passed / 2 skipped** | `python3 -m pytest warehouse/tests -q` → `WH_EXIT=0` |
+| 契约门禁 G-CONTRACT | **69 passed** | `python3 -m pytest tests/contract -q` |
+| 数据门禁 G-DATA | **161 passed** | `python3 -m pytest tests/data -q` |
+| 首屏 JS 预算（红线⑥） | **120.0 KB gzip / 200 KB → PASS**（vendor-react 67.2 + index 26.7 + vendor 26.1） | `node web/h5/scripts/check-budget.mjs` |
+| 本地全量静态门禁 | **16 步中 15 步过，唯一红=仓库卫生**（见 §4） | `node infra/ci/check-all.mjs` |
+
+### 3. 门禁接线：G-CONTRACT / G-DATA 首次进 CI
+
+- **旧事实**：`tests/contract/CI_MOUNT.md` §1 声明的 G-CONTRACT / G-DATA 两个 required check **从未被任何 workflow 执行**（`.github/workflows/ci.yml` 里只有 `unit` job 跑 `pnpm test`，唯一用到 pytest 的地方是 `db-schema` 与 `e2e-static` 的零星自检）。
+- **后果实证**：2026-12-17 首次手工跑 `pytest tests/contract tests/data`，立刻抓出 3 个**存量失败**（C01 源格式字面泄漏 3 处 + lot_size waiver 过期连带 2 条）——**未接线的门禁等于没有门禁**。
+- **当前事实**：`.github/workflows/ci.yml` 新增 `gates` job（`python3 -m pytest tests/contract -q` + `python3 -m pytest tests/data -q`，固定 `pytest==7.4.4` / `PyYAML==6.0.2` / `jsonschema==4.23.0` / `rfc3339-validator==0.1.4`，oasdiff 1.35.0 走 `infra/ci/install-oasdiff.sh`；输出含 `skipped` 直接判红），并已列入 `ci-gate` 的必绿 job 列表。**G-IMPL 仍未接线**（需 docker 真栈 + `A11_IMPL_TOKEN`）。
+- 本地门禁步数：`infra/ci/check-all.mjs` 从 15 步增至 **16 步**，新增「ADR-003 seed Job 守卫」（`infra/ci/check-seed-job.mjs`，16 项断言），CI 的 `iac` job 同步跑。
+
+### 4. 仍然红着的门禁（存量，未解决）
+
+**仓库卫生（`infra/ci/check-repo-hygiene.mjs`）**：两个证据 tar 的 allowlist 条目 `expires_at: 2026-12-15` 已过期。
+
+- 文件：`tests/data/acceptance/artifacts/11-12-evidence-20261104-v6.tar.gz`（3.9 MB）、`…-v7-2523256.tar.gz`（3.9 MB）；上限 2 MB。
+- **不能直接删**：`tests/data/test_evidence_manifest.py`（v7 四元组 / predecessors 断言）与 `test_pack_matches_head.py` 直接读这两个 tar，删了 G-DATA 立刻红。
+- 脚本规则（`check-repo-hygiene.mjs:17/:93`）：`approved_by` 只接受人类席位 `H4/H5/H1/H2`，**注释明写「agent 不能自批」**；到期即红，续期必须人类重新批准。
+- 因此这条**需要 owner/H5 决策**，三条路：① 人类席位签字续期（allowlist 只改 `expires_at` + `approval_ref`）；② 按 allowlist `notes` 的原计划把证据包迁出仓库到发布产物存储，同时改 `tests/data` 的取证方式（改成读外部 locator 或标记为可选证据）；③ 关闭该条豁免并把两个 tar 移入 `tests/fixtures/` 之外的历史归档（**不建议**，等于用前缀绕过 2 MB 上限）。
+- **本次未动**：不改脚本、不改 allowlist、不删文件。任何绕过这条人类席位门禁的做法都会让「2 MB 上限」形同虚设。
+
+### 5. 本会话已闭合的遗留（与本节同期）
+
+- **lot_size waiver 消解**（decisions L45/L79/L87 口径：到期用新 baseline 冻结消解、**不续期**）：`contracts/market/openapi.yaml` 冻结为 `tests/contract/baselines/v1/market/openapi.yaml`（sha256 `40604ff8…e2a62`，0.4.0，旧基线 0.1.0 = `0681b5aa…99dac`），`baseline_manifest.json` 更新哈希并新增 `refreeze_log`，`test_contract_diff.py` 的 `ALLOWED_ERRORS['market']` 置空，`waivers.yaml` 台账清空并保留消解链记录。复跑：contract 69 passed、data 161 passed。
+- **ADR 签字头对齐**：ADR-001/002/003/005 的 `H2 签字 PENDING` 已按 `agents/decisions.md` «OWNER-AUTH（m24068）» 改为 `L0（owner 授权 m24068 代签）`，日期 2026-12-15。ADR-007/008 含 owner 决策待定项（q3 决策权），**未代签**。
+- **ADR-003 与实现对齐**：ADR-003 原文要求「P0 无常驻 worker，只有一次性 seed Job」，而 chart 长期是反的（常驻 `Deployment` + `command: ['node','dist/worker.js']`，该入口全仓不存在；ADR 要求的 seed Job 一个都没有）。已删 `deployment-worker.yaml`/`worker-pvc.yaml`，新增一次性 `seed-job.yaml`（`restartPolicy: Never`、`backoffLimit: 0`、`activeDeadlineSeconds` 有界、helm hook + `before-hook-creation`）+ `seed-pvc.yaml`（审计 manifest 持久卷，`resource-policy: keep`），镜像改指真实存在的 `services/ingest/Dockerfile.prod`（入口 `production-sync.sh`）；`seed.enabled` 默认 `false`，开启时 `secretName`/`persistence` 缺则渲染期 `fail`。新增守卫 `infra/ci/check-seed-job.mjs`（16 项全过），并把 ADR-003 里**空转的旧守卫**（本机无 `rg`；正则 `worker.*replicas` 与模板 `{{ .Values.worker.replicaCount }}` 反序匹配不到 → 实测 GUARD=PASS 是假绿）换成可执行门禁。runbook 新增 `docs/runbook/ingest-seed-rerun.md`（RB-SEED-001）。
+- **C01 源格式泄漏**：`warehouse/dwd/build.py:545`、`warehouse/dwd/schema.sql:690`、`warehouse/load.py:446` 三处**中文注释**里写了字面 `ts_code`，被 `test_c01_source_format.py` 正则命中（不是真实数据面泄漏）。已改为「代码」并注明 C01 禁源格式字面。
+
+### 6. go-live 卡点状态（2026-12-18）
+
+| 卡点 | 状态 | 归属 |
+|---|---|---|
+| G1 tushare 授权三件 | **0/3，未动**（时间盒 2026-11-12 已逾期） | owner |
+| G2 AI-1/2/3 | 工程证据仍缺（`ai-as-of` testid、无 `as_of` 不渲染负例、13px 字号） | 工程侧 |
+| G3 F1 取数合规 | 仍 PENDING-owner（覆盖 mirror / 切回官方端点，二选一） | owner |
+
+**结论口径**：S0 仍未完成。工程侧门禁已比 2026-11-04 硬得多（G-CONTRACT/G-DATA 接线、ADR-003 守卫从空转变为实跑、契约 waiver 台账归零），但**三条 go-live 卡点全部在工程之外**，仓库卫生也还缺一次人类签字。

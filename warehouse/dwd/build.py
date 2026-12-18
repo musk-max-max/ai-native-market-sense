@@ -542,7 +542,7 @@ RESEARCH_KEY_FIELDS: dict[str, tuple[str, ...]] = {
     "dc_index": ("board_code", "trade_date"),
     # L218：pledge_stat 的 announced_at 是源 end_date（周频快照日）；stk_holdernumber 的
     # (announced_at, report_end_date) 双日期——同一公告日可披露多个报告期，同一报告期可
-    # 多次更正公告（实测 (ts_code,ann_date) 重复 327、(ts_code,end_date) 重复 436），
+    # 多次更正公告（实测源侧 (代码,ann_date) 重复 327、(代码,end_date) 重复 436；C01 禁源格式字面），
     # 旧 PK (instrument_id, announced_at) 必然 STRUCT-02。
     "pledge_stat": ("instrument_id", "announced_at"),
     "margin_detail": ("instrument_id", "trade_date"),

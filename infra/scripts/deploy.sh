@@ -117,12 +117,25 @@ if [[ -z "${DEPLOYMENT_UID:-}" ]]; then
   exit 6
 fi
 
-echo "▶ 部署 ${ENV_NAME}/${RELEASE}：image tag=${IMAGE_TAG}，灰度 stage=${STAGE}%，deployment_uid=${DEPLOYMENT_UID}"
+# ADR-003：chart 里没有常驻 worker 进程；ingest 镜像只被一次性 seed Job 使用。
+# seed 是显式触发（ADR-003「触发」三条途径之一），默认关闭：
+#   SEED_ON_DEPLOY=1 SEED_SECRET=<Secret 名> 才会在部署后跑一次（hook post-install/post-upgrade）。
+# PG_DSN/TUSHARE_TOKEN 只从 Secret 注入；缺 SEED_SECRET 时直接拒绝，不允许把凭据塞进 values。
+SEED_ARGS=()
+if [ "${SEED_ON_DEPLOY:-0}" = "1" ]; then
+  : "${SEED_SECRET:?SEED_ON_DEPLOY=1 时必须给出 SEED_SECRET（PG_DSN/TUSHARE_TOKEN 所在 Secret 名）}"
+  SEED_ARGS+=(--set "seed.enabled=true" --set "seed.secretName=${SEED_SECRET}")
+else
+  SEED_ARGS+=(--set "seed.enabled=false")
+fi
+
+echo "▶ 部署 ${ENV_NAME}/${RELEASE}：image tag=${IMAGE_TAG}，灰度 stage=${STAGE}%，deployment_uid=${DEPLOYMENT_UID}，seed=${SEED_ON_DEPLOY:-0}"
 helm upgrade --install "${RELEASE}" "${CHART_DIR}" \
   -n "${NAMESPACE}" --create-namespace \
   -f "${VALUES}" \
   --set "image.api.tag=${IMAGE_TAG}" \
-  --set "image.worker.tag=${IMAGE_TAG}" \
+  --set "image.ingest.tag=${IMAGE_TAG}" \
+  ${SEED_ARGS[@]+"${SEED_ARGS[@]}"} \
   --set "config.RELEASE_GRAY_STAGE=${STAGE}" \
   --set "global.environment=${ENV_NAME}" \
   --set "config.DEPLOYMENT_UID=${DEPLOYMENT_UID}" \

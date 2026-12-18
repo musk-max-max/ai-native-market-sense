@@ -106,10 +106,12 @@ APPROVED_SEVERITY_LINES = {
     "response-optional-property-removed": "err",
     "response-optional-write-only-property-removed": "err",
 }
-# 升级 severity 后对冻结基线的预期：只允许 market 那 1 条 lot_size 删除。
+# 升级 severity 后对冻结基线的预期。
+# 2026-12-17：market 基线以 0.4.0 再冻结（消解 W-2026-11-04-lot-size-d5），
+# 对照起点即当前版本，预检 ERROR 集合应为空——多出任何一条都是「新破坏性变更未走声明」。
 ALLOWED_ERRORS = {
     "shared": set(),
-    "market": {("getInstrument", "response-optional-property-removed")},
+    "market": set(),
     "fundamental": set(),
     "watchlist": set(),
     # ADDED_AFTER_V1 域：baseline 为 2026-11-06 首冻（A0 KD-AI-INF-01 请求），

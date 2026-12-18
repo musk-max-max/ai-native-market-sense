@@ -1,0 +1,109 @@
+{{- if .Values.seed.enabled -}}
+{{- $seed := .Values.seed -}}
+{{- /* ADR-003：P0 的 worker 形态 = one-shot seed job（ingest-once）。
+       不部署常驻 Deployment、不装 CronJob；只在显式打开 seed.enabled 时由 helm hook
+       在 post-install/post-upgrade 跑一次，restartPolicy=Never、backoffLimit 有界、
+       跑完即结束；下一次部署前 before-hook-creation 清掉同名 Job（Job spec 不可变）。 */ -}}
+{{- $secret := required "seed.enabled=true 时必须设置 seed.secretName（PG_DSN/TUSHARE_TOKEN 只从 Secret 注入，禁止写进 values）" $seed.secretName -}}
+{{- if not $seed.persistence.enabled -}}
+{{- fail "seed.enabled=true 时 seed.persistence.enabled 必须为 true：审计 manifest 落在容器 rootfs 上等于没有审计证据（H4 m01064/m01335）" -}}
+{{- end -}}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "market-sense.fullname" . }}-seed
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "market-sense.labels" . | nindent 4 }}
+    app.kubernetes.io/component: seed
+  annotations:
+    market-sense.io/owner: A13
+    market-sense.io/seed-mode: one-shot
+    # hook：部署后跑一次（ADR-003「触发」第 2 条）。Job 是发布步骤，不是常驻进程。
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-weight: "10"
+    # Job 的 spec 不可变：上一次的 Job 留着会让同名再创建失败，因此部署前先删。
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  # 有界重试：0 = 不自动重试（ADR-003 禁止基于时间的自动重试）；失败由人按 runbook 重跑。
+  backoffLimit: {{ $seed.backoffLimit }}
+  activeDeadlineSeconds: {{ $seed.activeDeadlineSeconds }}
+  # ADR-003 幂等与并发：同一时刻只允许一个实例；第二个实例由进程内 advisory lock 非 0 退出。
+  parallelism: 1
+  completions: 1
+  template:
+    metadata:
+      labels:
+        {{- include "market-sense.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: seed
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        {{- with $seed.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      # ADR-003:24 —— 一次性 Job 必须 Never（失败即失败，不重启掩盖）。
+      restartPolicy: Never
+      serviceAccountName: {{ include "market-sense.serviceAccountName" . }}
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        # PVC 默认 root 拥有：不给 fsGroup 时 10001 无法 mkdir /data/audit（审计 manifest 落盘即失败）。
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: seed
+          # 指向真正存在的 ingest 生产镜像（services/ingest/Dockerfile.prod，入口 = production-sync.sh）。
+          image: {{ include "market-sense.image" (dict "registry" .Values.global.imageRegistry "repository" .Values.image.ingest.repository "tag" .Values.image.ingest.tag "digest" .Values.image.ingest.digest) }}
+          imagePullPolicy: {{ .Values.image.ingest.pullPolicy }}
+          command: ['/bin/sh', '/app/services/ingest/scripts/production-sync.sh']
+          envFrom:
+            - configMapRef:
+                name: {{ include "market-sense.configName" . }}
+            - secretRef:
+                name: {{ $secret }}
+          env:
+            {{- range $key, $value := $seed.env }}
+            - name: {{ $key }}
+              value: {{ $value | quote }}
+            {{- end }}
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+          resources:
+            {{- toYaml $seed.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ['ALL']
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ include "market-sense.fullname" . }}-seed-data
+      {{- with .Values.api.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.api.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.api.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end -}}

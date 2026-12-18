@@ -1,6 +1,6 @@
 # ADR-003 P0 worker：one-shot seed job（不做常驻调度）
 
-- **状态**：Accepted（依据 Lead 2026-11-04 指令与决策 #3「模块化单体：api + worker 两进程」、#8「P0 只做个股页竖切片」、C2「不做盘中实时」）；**H2 签字**：PENDING（随 PR；数据侧 H4 会签）
+- **状态**：Accepted（依据 Lead 2026-11-04 指令与决策 #3「模块化单体：api + worker 两进程」、#8「P0 只做个股页竖切片」、C2「不做盘中实时」）；**H2 签字**：已签（2026-12-15，H2 休眠，由 L0 依 owner 授权 m24068 代签；见 agents/decisions.md «OWNER-AUTH»）；**H4 会签**：数据口径见 reviews/data/H4-data-caliber-review-2026-12-14.md
 - **起草**：A0 arch-contract（2026-11-04）；**批准人**：H2（H4 会签）；**影响面**：A1（jobs/seed、services/ingest）、A2（warehouse/quality）、A3（读侧）、A11（e2e/conformance）、A13（Helm/CI/runbook）、A14（配置）
 - **关联**：决策 #3（api+worker；单 PG/Redis）、#8（P0 竖切片）、C2（收盘后 ≤15min、不做盘中实时）、ADR-002（DataSourcePort + 20 条 conformance）、F1（tushare 授权未定）
 
@@ -29,6 +29,8 @@
 - **数据新鲜度与 H5 语义**：P0 的 `meta.source.as_of` 以 seed 运行所对应的数据市场时点为准；H5 必须展示 `as_of`，`staleness_ms > 900000` 按 stale 展示（C2、ADR-001 D4）。**「收盘后自动刷新」属 P1 调度能力，P0 不承诺自动刷新，用显式 seed 满足演示/测试；H5 不得暗示盘中实时。**
 - **可观测性**：批次记录（PG 表）+ 结构化日志 + Job 退出码 + 最近一次成功 seed 时间指标；A13 看板/告警基于「最近成功 seed 时间」而不是常驻进程心跳。
 - **部署约束**：`infra/helm/` 的 P0 values 中不包含常驻 worker `Deployment`/`CronJob`；只包含一次性 `Job`（或由发布脚本 `kubectl create job` 触发）。
+
+**补充注记（2026-12-15，H2 休眠由 L0 依 owner 授权 m24068 代签）**：chart 曾长期违反本条——`infra/helm/market-sense/templates/deployment-worker.yaml` 是常驻 `Deployment`（`command: ['node','dist/worker.js']`），而该入口在全仓从未存在、镜像从未构建、`worker.env` 的 `AUDIT_MANIFEST_ROOT`/`REQUIRE_DURABLE_ROOT` 也无任何代码消费；本条要求的 seed `Job` 反而一个都没有。已按本条原文收敛：删除 `deployment-worker.yaml` 与 `worker-pvc.yaml`，新增一次性 `templates/seed-job.yaml`（`kind: Job`、`restartPolicy: Never`、`backoffLimit` 默认 0、`activeDeadlineSeconds` 有界、`helm.sh/hook: post-install,post-upgrade` + `hook-delete-policy: before-hook-creation`、`parallelism: 1`）与 `templates/seed-pvc.yaml`（审计 manifest 持久卷，`helm.sh/resource-policy: keep`）；镜像改指真实存在的 `services/ingest/Dockerfile.prod`（入口 `production-sync.sh`）。`seed.enabled` 默认 `false`（显式触发），打开时 `seed.secretName` 必填、`seed.persistence.enabled` 必填，否则渲染期 `fail`。守卫实现见下条。
 
 ## 被否选项及原因
 
@@ -61,13 +63,22 @@
 
 ```bash
 # P0 范围检查：出现常驻 worker 部署或 CronJob 即失败（P1 引入时需先改本 ADR）
-if rg -n --glob 'infra/helm/**' -e 'kind:\s*CronJob' -e 'worker.*replicas' . ; then
-  echo 'ADR-003 violation: resident worker/scheduler found in P0 Helm values' >&2
-  exit 1
-fi
+# 2026-12-15 修订：旧守卫用 rg（本机/CI 均无 rg）且正则 `worker.*replicas` 与模板里的
+# `{{ .Values.worker.replicaCount }}` 反序匹配不到 —— 旧守卫实测 GUARD=PASS 是空转。
+# 现在改为可执行门禁 infra/ci/check-seed-job.mjs（node，零依赖；pnpm ci:all 与 CI 的 iac job 都跑）：
+node infra/ci/check-seed-job.mjs
 ```
 
-- A13：runbook（`docs/runbook/` 归 A13）写明 seed 触发、幂等重跑、失败判读与数据时点说明。
+门禁内容（静态模板断言 + helm 渲染断言，helm 不可用时降级为静态；共 21 项断言）：
+
+- 反向（防回退）：`infra/helm/**` 模板不含 `kind: CronJob`；不含常驻 worker 入口（`dist/worker.js`）；`values*.yaml` 不含 `worker:` 段与 `image.worker`。
+- 缺省态：`seed.enabled` 缺省渲染**不含** `kind: Job`（触发是显式动作，不是默认行为）。
+- 开启态：`seed.enabled=true --set seed.secretName=…` 渲染必须含 `kind: Job`、`restartPolicy: Never`、有界 `backoffLimit`、有界 `activeDeadlineSeconds`、从 Secret 注入凭据（`secretRef`）、挂 `*-seed-data` PVC、入口为真实存在的 `production-sync.sh`。
+- fail-closed 负例：缺 `seed.secretName` 必须渲染失败（凭据不许写进 values）；`seed.persistence.enabled=false` 必须渲染失败（审计证据必须落持久卷）。
+- 可运行性（2026-12-18 补）：Job 必须带 `DATA_IMPORT_OPERATOR`（`production-sync.sh` 缺它直接失败，H4 m00801）；Pod 必须带 `fsGroup: 10001`（PVC 默认 root 拥有，否则 `mkdir /data/audit` 即失败）。
+- 出站（2026-12-18 补，H5-R10）：集群 egress 默认拒绝，seed 必须联网拉上游。开启态渲染必须出现独立的 `*-seed-egress` NetworkPolicy，且不得出现 `0.0.0.0/0`；同时 `api` 的 `allow-egress` 必须收窄为 `component: api`——NetworkPolicy 是**并集**（只能加不能减），若它也选中 seed，api 的外部白名单会顺带漏给 seed。
+
+- A13：runbook（`docs/runbook/` 归 A13）写明 seed 触发、幂等重跑、失败判读与数据时点说明。→ **已落盘**：`docs/runbook/ingest-seed-rerun.md`（RB-SEED-001，含六段：症状/影响/判断/止血/升级/复盘 + 恢复判据命令），并由 `infra/ci/check-runbooks.mjs` 校验。
 
 ## 待定项
 

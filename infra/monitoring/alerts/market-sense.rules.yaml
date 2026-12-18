@@ -5,7 +5,7 @@
 #  - severity: critical|warning|info；labels 至少含 service 或 slo。
 #  - C2=A：不承诺盘中 as_of≤60s；StalePageNotMarked 检出「页面未标 stale 但数据超 15min」= 违规。
 #  - AI 四项：annotations.ai_signal ∈ {token_cost, output_anomaly, human_takeover, model_drift}。
-#  - 指标来源与语义见 infra/monitoring/README.md（app/ingest/worker 负责暴露）。
+#  - 指标来源与语义见 infra/monitoring/README.md（app/ingest 负责暴露；ADR-003 无常驻 worker）。
 groups:
   - name: market-sense-recording
     interval: 30s
@@ -121,7 +121,7 @@ groups:
           team: sre
         annotations:
           summary: "实时 ingest 超过 2 分钟没有成功批次"
-          description: "worker 卡住/上游超时；看 worker 日志与队列积压。"
+          description: "ingest 批处理卡住/上游超时；看 ingest 日志与积压（ADR-003：无常驻 worker，批次由 seed 触发）。"
           runbook_url: "https://github.com/market-sense-h5/market-sense-h5/blob/main/docs/runbook/data-source-outage.md#判断"
 
       - alert: DailyCloseRefreshMissed

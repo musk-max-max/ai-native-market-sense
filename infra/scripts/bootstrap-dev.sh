@@ -25,11 +25,11 @@ kubectl apply -f "${ROOT}/infra/monitoring/alerts/market-sense.rules.yaml" || {
   echo "⚠ 告警规则 apply 失败（可能未安装 Prometheus Operator）；dev 可继续，但上线前必须修" >&2
 }
 
-echo "▶ [4/4] Helm：部署 api/worker（tag=dev，stage=100）"
+echo "▶ [4/4] Helm：部署 api（tag=dev，stage=100；seed Job 默认关闭，见 values-dev.yaml）"
 helm upgrade --install market-sense-dev "${CHART_DIR}" \
   -n market-sense-dev --create-namespace \
   -f "${CHART_DIR}/values-dev.yaml" \
-  --set image.api.tag=dev --set image.worker.tag=dev \
+  --set image.api.tag=dev --set image.ingest.tag=dev \
   --atomic --wait --timeout 5m --history-max 10
 
 echo "✅ dev 就绪：https://dev.market-sense.invalid（DNS 由 ingress 配置，S0 用 port-forward 验证亦可）"

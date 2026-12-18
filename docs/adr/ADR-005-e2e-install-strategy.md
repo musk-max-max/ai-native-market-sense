@@ -1,6 +1,6 @@
 # ADR-005：E2E 测试包的安装单元策略（P0）
 
-- 状态：Accepted（2026-11-04，A13 提出、Lead 已确认；H2 会签待补）
+- 状态：Accepted（2026-11-04，A13 提出、Lead 已确认；H2 会签：已签 2026-12-15，H2 休眠，由 L0 依 owner 授权 m24068 代签，见 agents/decisions.md «OWNER-AUTH»）
 - 关联：决策 #2（单仓 pnpm workspace）、ADR-001 D2/D7、`infra/ci/README.md` §e2e、A12 的 `e2e-job.yml.snippet`
 - 适用：`tests/e2e`（真栈 docker-compose + 录播 fixture + 关键路径骨架）
 

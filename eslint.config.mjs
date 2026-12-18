@@ -13,6 +13,8 @@ export default tseslint.config(
       '**/.terraform/**',
       '**/pnpm-lock.yaml',
       '**/charts/**/charts/**',
+      // 苹果 AppleDouble 元数据（exFAT 外接盘随每次写入再生）：不是源码，解析必失败。
+      '**/._*',
     ],
   },
   js.configs.recommended,

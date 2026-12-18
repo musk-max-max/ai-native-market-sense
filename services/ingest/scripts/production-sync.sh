@@ -17,6 +17,8 @@ usage: production-sync.sh [--help]
   TUSHARE_TOKEN               Tushare token（必填）
   SYNC_LOOKBACK_DAYS          日频窗口回看天数（默认 30）
   SYNC_QUARTER_LOOKBACK_DAYS  季频窗口回看天数（默认 750 ≈ 近 8 个报告期）
+  AUDIT_MANIFEST_ROOT         manifest/条款快照根目录（默认 /data/audit，必须落在持久卷上）
+  DATA_IMPORT_OPERATOR        导入操作人（必填，H4 m00801；CI actor / 作业名）
 
 步骤：
   1/3   sync-instruments 仪表基线
@@ -31,6 +33,13 @@ USAGE
 esac
 : "${PG_DSN:?set PG_DSN}"
 : "${TUSHARE_TOKEN:?set TUSHARE_TOKEN}"
+# H4 m00801：审计事件必须有操作人；缺即失败，不允许用默认值蒙混。
+: "${DATA_IMPORT_OPERATOR:?set DATA_IMPORT_OPERATOR}"
+# H4 m01064/m01335：manifest 必须落在持久卷。缺省 /data/audit（K8s 为 PVC、compose 为具名卷）；
+# 落到 /app/services/ingest/var/audit（容器 rootfs）在重启后即丢，不是审计证据。
+# 显式传 --manifest-root 而非依赖配置默认值；配 INGEST_STRICT_AUDIT_ROOT=1 时进程侧也会拒 rootfs。
+MANIFEST_ROOT="${AUDIT_MANIFEST_ROOT:-/data/audit}"
+mkdir -p "${MANIFEST_ROOT}"
 : "${SYNC_LOOKBACK_DAYS:=30}"
 START=$(date -u -d "-${SYNC_LOOKBACK_DAYS} days" +%Y-%m-%d)
 # END 取昨日 UTC：避免日中运行时把今日 bar 的 as_of=15:00 与 fetched_at=now 倒挂（C04 loader 拒）。
@@ -41,6 +50,7 @@ echo "[ingest] window ${START} .. ${END}"
 echo "[ingest] step 1/3 sync-instruments"
 python -m market_ingest sync-instruments \
     --ods-root /data/ods --db /data/ingest.db \
+    --manifest-root "${MANIFEST_ROOT}" \
     --config /app/services/ingest/config/ingest.yaml
 
 echo "[ingest] step 2/3 sync-bars market-wide"
@@ -48,12 +58,14 @@ python -m market_ingest sync-bars \
     --market-wide \
     --start "${START}" --end "${END}" \
     --ods-root /data/ods --db /data/ingest.db \
+    --manifest-root "${MANIFEST_ROOT}" \
     --config /app/services/ingest/config/ingest.yaml
 
 echo "[ingest] step 3/3 sync-research datasets"
 python -m market_ingest sync-research \
     --start "${START}" --end "${END}" \
     --ods-root /data/ods --db /data/ingest.db \
+    --manifest-root "${MANIFEST_ROOT}" \
     --config /app/services/ingest/config/ingest.yaml
 
 echo "[ingest] step 3b/4 sync-research stk_limit (v_cend_limit_ladder)"
@@ -61,6 +73,7 @@ python -m market_ingest sync-research \
     --datasets stk_limit \
     --start "${START}" --end "${END}" \
     --ods-root /data/ods --db /data/ingest.db \
+    --manifest-root "${MANIFEST_ROOT}" \
     --config /app/services/ingest/config/ingest.yaml || \
     echo "[ingest] WARN stk_limit sync failed (non-fatal; v_cend_limit_ladder stays empty)"
 
@@ -73,6 +86,7 @@ python -m market_ingest sync-research \
     --datasets fina_indicator,income \
     --start "${QUARTER_START}" --end "${END}" \
     --ods-root /data/ods --db /data/ingest.db \
+    --manifest-root "${MANIFEST_ROOT}" \
     --config /app/services/ingest/config/ingest.yaml || \
     echo "[ingest] WARN fina_indicator/income sync failed (non-fatal; v_cend_theme_fin_health stays empty)"
 

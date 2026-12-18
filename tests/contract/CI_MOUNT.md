@@ -6,6 +6,13 @@
 
 ## 1. 门禁清单（一个 job 两条命令，全绿才算过）
 
+> **挂载状态（2026-12-18 更新）**：G-CONTRACT 与 G-DATA 已接进 `.github/workflows/ci.yml` 的 `gates` job
+> （`pull_request` / `push main` 都跑；`python3 -m pytest tests/contract -q` + `python3 -m pytest tests/data -q`，
+> 输出里出现 `skipped` 直接判红），并已列入 `ci-gate` 的必绿 job 列表。**G-IMPL 仍未接线**（需要 docker 真栈 +
+> `A11_IMPL_TOKEN`，等 e2e 转必绿后一并接）。在此之前，本文件的 G-CONTRACT/G-DATA 一直是「声明了但从未执行」的
+> 空头支票——2026-12-17 首次手工跑就抓出 3 个存量失败（C01 源格式字面泄漏 ×3 处注释 + lot_size waiver 过期），
+> 可见未接线的门禁等于没有门禁。
+
 | ID | 命令 | 证明什么 | 红灯归属 |
 |----|------|----------|----------|
 | G-CONTRACT | `python3 -m pytest tests/contract -q` | 契约结构合规 + 破坏性 diff 已声明 + provider/consumer 双向符合契约 + 门禁自证 | A0（契约）/ A11（测试宿主）/ H2（waiver） |
@@ -29,7 +36,7 @@ A11 侧由 `test_provider_contract.py` 的双 404 语义样本 + `live_impl_chec
   baseline 被改（sha256 不符）即红；oasdiff 版本漂移即红。**H2 L45**：`response-optional-property-removed`
   默认 severity=info，必须由 severity 配置文件提升为 err，否则「删除 optional 字段」对门禁不可见；
   配置只能有 H2 审过的两行（多一行即红，`test_severity_policy_is_approved_and_not_widened`），
-  四域基线只允许 market 的 lot_size 那 1 条 ERR（`test_four_domain_baseline_has_only_declared_error`）。
+  七域基线**不允许任何 ERR**（`test_four_domain_baseline_has_only_declared_error`）：2026-12-17 冻结新基线后 lot_size 那条已消解，`ALLOWED_ERRORS['market']` 置空，再多出任何一条 = 未声明的破坏性变更。
 - `test_provider_contract.py`：录播样本逐状态码校验响应体符合契约；语义断言（+08:00、adjustment 回显、无权限不得泄漏行情、404 的 INSTRUMENT_NOT_FOUND / NOT_FOUND 两种语义必须区分）。
 - `test_consumer_contract.py`：H5 期望的字段/状态码必须被契约支持；请求必须合法；禁止依赖内部字段（fetched_at 等）。
 - `test_gate_selfcheck.py`：在 tmp 副本里故意把 `volume` 改成 string，oasdiff 必须红；注入 camelCase 字段，lint 必须红；新增可选字段不得误报；**删 optional request property 不得被抬成 ERR**（负样本，防 severity 配置写宽）。`_run_cli()` 已固定 `cwd=仓库根`，从 `services/ingest` 等子目录跑也一致。**证明门禁不是空转。**
@@ -113,7 +120,7 @@ jobs:
 
 ## 4. 例外流程（唯一合法绕行通道）
 
-1. 契约破坏性变更：在 `tests/contract/waivers.yaml` 登记 `id / finding / reason / adr / approved_by / expires_at`，`approved_by` 必须是 H2，`expires_at` 必须填且到期即红；无效 waiver（对应 find 不再出现）也红。
+1. 契约破坏性变更：在 `tests/contract/waivers.yaml` 登记 `id / finding / reason / adr / approved_by / expires_at`，`approved_by` 必须是 H2，`expires_at` 必须填且到期即红；无效 waiver（对应 find 不再出现）也红。**当前台账为空**：唯一一条 `W-2026-11-04-lot-size-d5` 已于 2026-12-17 按 decisions L45/L79/L87 的口径用「新 baseline 冻结」消解（不是续期），消解链记在 `waivers.yaml` 文件头的「台账历史」段。
 2. 已知契约缺陷：`tests/contract/known_defects.yaml`（TTL 上限 14 天，过期即红；条目失效先告警、到期仍驻留则红）。当前为空：KD-001/002/003（shared 响应组件未被引用）已于 2026-11-04 由 A0 修复并闭合（L10）——market quote/bars、fundamental 补 `403 EntitlementRestricted`，watchlist 三接口补 `403 Forbidden`，全部 operation 补 `default: ProblemResponse`；A11 已补 403 录播样本并清空台账。
 3. 口径争议：`tests/data/quality_policy.yaml` 的 `open_questions`（当前 Q-WARN-SCORE 已由 L9 裁定、待 H4 会签：只由 blocker 计分，类别分 = 1 − 命中 blocker 的不同规则数 / 该类规则总数，warn 只作展示）。A2 已于 2026-11-04 同步 `warehouse/quality/checks.py`（按规则去重、warn 不进分子但计入分母规则数）与 `docs/metrics/P0-metrics.md §6`，`pytest warehouse/tests` 55 passed、golden 30/30；H4 会签文本已按规则数分母版本改写，签字前以会签栏为准。未会签前仍以 quality_policy.yaml 的 `score_counts: blocker_rules` 为准，不允许代码里另立口径。
 4. 任何要求「这次先放过门禁」的诉求 → 升级 H2；A11 不绕过自己的门禁，也不接受口头豁免。

@@ -6,7 +6,7 @@
   "note": "v1 契约冻结快照，供 oasdiff breaking 门禁比对。快照只读：A0 修订契约后由 A11 重新生成并更新哈希（等同审批动作）。",
   "files": {
     "shared/openapi.yaml": "5e3ad075c52600df2cecfbeb4465d4276d4600955ffdd40b56b0e08351c5b601",
-    "market/openapi.yaml": "0681b5aa92be7a84153e3eb81f5d744bec46ff1f66ad13b70219db6368999dac",
+    "market/openapi.yaml": "40604ff8d33065973b7328d0b82ac012b3a23423d3667652a9922bf2717e2a62",
     "fundamental/openapi.yaml": "0522af0e2a31ded636a61f79da383c23f3e46c9e10a719f1a737097cf3bd28cc",
     "watchlist/openapi.yaml": "c8976fe1a7d9f2fe02a8449c570ba4a6b8a06f5cd67170d2bba64628deef3d94",
     "ai/openapi.yaml": "8f165b4556d8776d0df0d026a19856d3f936aec8daf26ff7f4b62648598e82f6",
@@ -16,6 +16,19 @@
   "notes": {
     "ai/openapi.yaml": "AI 域首版基线（ADDED_AFTER_V1；A0 KD-AI-INF-01 请求由 A11 首冻，2026-11-06）。v1 四域基线哈希不变；此文件只作 ai 域后续 diff 的对照起点。",
     "config/openapi.yaml": "config 域首版基线（ADDED_AFTER_V1；A0 b73c293 请求由 A11 首冻，2026-11-06）。内部运维域无 data/meta 信封。",
-    "approval/openapi.yaml": "approval 域首版基线（ADDED_AFTER_V1；A0 b73c293 请求由 A11 首冻，2026-11-06）。内部运维域无 data/meta 信封。"
-  }
+    "approval/openapi.yaml": "approval 域首版基线（ADDED_AFTER_V1；A0 b73c293 请求由 A11 首冻，2026-11-06）。内部运维域无 data/meta 信封。",
+    "market/openapi.yaml": "market 域 2026-12-17 再冻结（L0 依 owner 授权 m24068 代签 H2；decisions L45/L79/L87：lot_size waiver 12-15 到期不续，消解证据=新 baseline sha + 签字）。以 contracts/market 0.4.0 为新对照起点，覆盖 0.1.0；v1 其余域哈希不变。"
+  },
+  "refreeze_log": [
+    {
+      "domain": "market",
+      "date": "2026-12-17",
+      "from_version": "0.1.0",
+      "to_version": "0.4.0",
+      "old_sha256": "0681b5aa92be7a84153e3eb81f5d744bec46ff1f66ad13b70219db6368999dac",
+      "new_sha256": "40604ff8d33065973b7328d0b82ac012b3a23423d3667652a9922bf2717e2a62",
+      "resolves_waiver": "W-2026-11-04-lot-size-d5",
+      "signed_by": "L0（owner 授权 m24068 代签）"
+    }
+  ]
 }

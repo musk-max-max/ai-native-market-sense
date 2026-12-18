@@ -687,7 +687,7 @@ CREATE TABLE IF NOT EXISTS dwd_research_stk_holdernumber (
     batch_id text NOT NULL,
     ingested_at timestamptz NOT NULL DEFAULT now(),
     -- L218：主键必须含 report_end_date——同一公告日可披露多个报告期、同一报告期可多次
-    -- 更正公告（实测 (ts_code,ann_date) 重复 327、(ts_code,end_date) 重复 436），旧 PK 会 STRUCT-02。
+    -- 更正公告（实测源侧 (代码,ann_date) 重复 327、(代码,end_date) 重复 436；C01 禁源格式字面），旧 PK 会 STRUCT-02。
     PRIMARY KEY (instrument_id, announced_at, report_end_date)
 );
 CREATE TABLE IF NOT EXISTS dwd_research_stk_holdertrade (

@@ -1,0 +1,23 @@
+{{- if and .Values.seed.enabled .Values.seed.persistence.enabled -}}
+# H4 m00992/m01335：审计 manifest 的持久化卷。禁止 emptyDir —— pod 重建即丢证据。
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "market-sense.fullname" . }}-seed-data
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "market-sense.labels" . | nindent 4 }}
+    app.kubernetes.io/component: seed
+  annotations:
+    market-sense.io/owner: A13
+    # 保留卷：审计证据不能随 release 卸载被删。
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [{{ .Values.seed.persistence.accessMode | quote }}]
+  {{- with .Values.seed.persistence.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.seed.persistence.size }}
+{{- end -}}

@@ -6,13 +6,18 @@ global:
 image:
   api:
     tag: dev
-  worker:
+  # ADR-003：没有常驻 worker；ingest 镜像只被一次性 seed Job 使用。
+  ingest:
     tag: dev
 
 api:
   replicaCount: 2
-worker:
-  replicaCount: 1
+
+# 一次性 seed Job 默认关闭（触发是显式动作）。本地演练需要拉数时：
+#   helm upgrade ... --set seed.enabled=true --set seed.secretName=market-sense-ingest
+# 审计 manifest 落到 PVC seed-data（禁止 emptyDir），失败不自动重试。
+seed:
+  enabled: false
 
 ingress:
   enabled: true

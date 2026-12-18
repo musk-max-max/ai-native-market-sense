@@ -80,10 +80,14 @@ metadata:
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "market-sense.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
 spec:
+  # 只选中 api Pod：NetworkPolicy 是并集（只能加不能减），若这里也选中 seed，
+  # api 的外部出站白名单会顺带漏给 seed。seed 有自己的一条（templates/seed-networkpolicy.yaml）。
   podSelector:
     matchLabels:
       {{- include "market-sense.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: api
   policyTypes: [Egress]
   egress:
     {{- if $np.allowEgress.dns }}

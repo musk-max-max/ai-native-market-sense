@@ -154,6 +154,51 @@ jobs:
       - name: C01b 门禁自测（防止脚本静默失效）
         run: node infra/ci/check-source-vocabulary.mjs --self-test
 
+  gates:
+    name: gates（G-CONTRACT + G-DATA：pytest tests/contract + tests/data）
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    # 不设 if、不设 skip：门禁没接上=没做完，不是通过（tests/contract/CI_MOUNT.md §2/§3）。
+    # 这两套测试此前从未进过任何 workflow（CI_MOUNT.md 声明的 G-CONTRACT / G-DATA 是空头支票）。
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 固定版本测试依赖（禁 latest；与 CI_MOUNT.md §2 骨架一致）
+        run: pip install "pytest==7.4.4" "PyYAML==6.0.2" "jsonschema==4.23.0" "rfc3339-validator==0.1.4"
+      - name: oasdiff 1.35.0（G-CONTRACT 的破坏性 diff 依赖，版本锁定 + sha256）
+        run: bash infra/ci/install-oasdiff.sh
+      - name: G-CONTRACT — pytest tests/contract
+        run: |
+          set -o pipefail
+          python3 -m pytest tests/contract -q 2>&1 | tee "$RUNNER_TEMP/g-contract.log"
+          if grep -q 'skipped' "$RUNNER_TEMP/g-contract.log"; then
+            echo "::error::G-CONTRACT 出现 skipped：本套测试不设 skip，skip 视为失败（CI_MOUNT.md §3）"
+            exit 1
+          fi
+      - name: G-DATA — pytest tests/data
+        run: |
+          set -o pipefail
+          python3 -m pytest tests/data -q 2>&1 | tee "$RUNNER_TEMP/g-data.log"
+          if grep -q 'skipped' "$RUNNER_TEMP/g-data.log"; then
+            echo "::error::G-DATA 出现 skipped：本套测试不设 skip，skip 视为失败（CI_MOUNT.md §3）"
+            exit 1
+          fi
+      - name: 写入 job summary
+        if: always()
+        run: |
+          {
+            echo '### G-CONTRACT / G-DATA'
+            echo ''
+            echo '| gate | 命令 |'
+            echo '| --- | --- |'
+            echo '| G-CONTRACT | `python3 -m pytest tests/contract -q` |'
+            echo '| G-DATA | `python3 -m pytest tests/data -q` |'
+            echo ''
+            echo '> skip 视为失败；门禁自身自证（test_gate_selfcheck / test_bad_data_injection）红 = 门禁失效，优先级最高。'
+          } >> "$GITHUB_STEP_SUMMARY"
+
   path-guard:
     name: path guard（ownership.yaml 写域）
     runs-on: ubuntu-24.04
@@ -443,6 +488,9 @@ jobs:
       - name: 网络边界 / ingress 暴露面（H5-R10 五条）
         if: needs.detect.outputs.has_helm == 'true'
         run: node infra/ci/check-network-policy.mjs
+      - name: ADR-003 seed Job 守卫（P0 无常驻 worker；seed 为一次性 Job）
+        if: needs.detect.outputs.has_helm == 'true'
+        run: node infra/ci/check-seed-job.mjs
       - name: 仓库卫生（.env/.tfstate/kubeconfig/.log/超大文件）
         run: node infra/ci/check-repo-hygiene.mjs
       - name: 授权配置 fail-closed 门禁（H5 卡点）
@@ -487,6 +535,7 @@ jobs:
         typecheck,
         unit,
         contracts,
+        gates,
         path-guard,
         runbooks,
         web-quality,
@@ -499,7 +548,7 @@ jobs:
       - name: 汇总结果（除 e2e 外任何一个失败即红灯）
         run: |
           echo "lint=${{ needs.lint.result }} typecheck=${{ needs.typecheck.result }} unit=${{ needs.unit.result }}"
-          echo "contracts=${{ needs.contracts.result }} path-guard=${{ needs['path-guard'].result }}"
+          echo "contracts=${{ needs.contracts.result }} gates=${{ needs.gates.result }} path-guard=${{ needs['path-guard'].result }}"
           echo "runbooks=${{ needs.runbooks.result }} db-schema=${{ needs['db-schema'].result }} iac=${{ needs.iac.result }}"
           echo "web-quality=${{ needs['web-quality'].result }}"
           echo "e2e-static=${{ needs['e2e-static'].result }} e2e=${{ needs.e2e.result }}"
@@ -509,6 +558,7 @@ jobs:
             "${{ needs.typecheck.result }}" \
             "${{ needs.unit.result }}" \
             "${{ needs.contracts.result }}" \
+            "${{ needs.gates.result }}" \
             "${{ needs['path-guard'].result }}" \
             "${{ needs.runbooks.result }}" \
             "${{ needs['web-quality'].result }}" \
@@ -545,7 +595,7 @@ jobs:
             fi
             echo "| job | result |"
             echo "|---|---|"
-            for pair in "lint:${{ needs.lint.result }}" "typecheck:${{ needs.typecheck.result }}" "unit:${{ needs.unit.result }}" "contracts:${{ needs.contracts.result }}" "path-guard:${{ needs['path-guard'].result }}" "runbooks:${{ needs.runbooks.result }}" "web-quality:${{ needs['web-quality'].result }}" "db-schema:${{ needs['db-schema'].result }}" "iac:${{ needs.iac.result }}" "e2e-static:${{ needs['e2e-static'].result }}" "e2e:${{ needs.e2e.result }}"; do
+            for pair in "lint:${{ needs.lint.result }}" "typecheck:${{ needs.typecheck.result }}" "unit:${{ needs.unit.result }}" "contracts:${{ needs.contracts.result }}" "gates:${{ needs.gates.result }}" "path-guard:${{ needs['path-guard'].result }}" "runbooks:${{ needs.runbooks.result }}" "web-quality:${{ needs['web-quality'].result }}" "db-schema:${{ needs['db-schema'].result }}" "iac:${{ needs.iac.result }}" "e2e-static:${{ needs['e2e-static'].result }}" "e2e:${{ needs.e2e.result }}"; do
               echo "| ${pair%%:*} | ${pair#*:} |"
             done
             echo
