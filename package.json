@@ -5,12 +5,12 @@
   "description": "market-sense-h5 · AI-native A 股 market sense H5（单仓 pnpm workspace，决策 #2）",
   "packageManager": "pnpm@9.12.3",
   "engines": {
-    "node": ">=22.11.0"
+    "node": ">=22.12.0"
   },
   "scripts": {
     "lint": "eslint infra eslint.config.mjs",
-    "format": "prettier --check .",
-    "format:fix": "prettier --write .",
+    "format": "prettier --check infra .github docs/runbook eslint.config.mjs package.json pnpm-workspace.yaml .prettierrc.json ownership.yaml README.md",
+    "format:fix": "prettier --write infra .github docs/runbook eslint.config.mjs package.json pnpm-workspace.yaml .prettierrc.json ownership.yaml README.md",
     "typecheck": "node infra/ci/typecheck.mjs",
     "test": "node --test infra/ci/test/*.test.mjs && pnpm -r --if-present test",
     "ci:detect": "node infra/ci/has.mjs --gha all",

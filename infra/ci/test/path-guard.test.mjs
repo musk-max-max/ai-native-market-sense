@@ -171,10 +171,22 @@ test('L0 是已知主体（17 席重建后 ownership/roster 用 L0）', () => {
 });
 
 test('lead ≡ L0 同席：actor 与 owner 两种写法都不误判越界', () => {
-  assert.equal(classifyChanges(['agents/BOARD.md'], l0Registry, { actor: 'L0' }).violations.length, 0);
-  assert.equal(classifyChanges(['agents/BOARD.md'], l0Registry, { actor: 'lead' }).violations.length, 0);
-  const leadOwner = { ...l0Registry, paths: [{ path: 'agents/', owner: 'lead', reviewers: ['H1'], forbidden: ['*'] }] };
-  assert.equal(classifyChanges(['agents/BOARD.md'], leadOwner, { actor: 'L0' }).violations.length, 0);
+  assert.equal(
+    classifyChanges(['agents/BOARD.md'], l0Registry, { actor: 'L0' }).violations.length,
+    0,
+  );
+  assert.equal(
+    classifyChanges(['agents/BOARD.md'], l0Registry, { actor: 'lead' }).violations.length,
+    0,
+  );
+  const leadOwner = {
+    ...l0Registry,
+    paths: [{ path: 'agents/', owner: 'lead', reviewers: ['H1'], forbidden: ['*'] }],
+  };
+  assert.equal(
+    classifyChanges(['agents/BOARD.md'], leadOwner, { actor: 'L0' }).violations.length,
+    0,
+  );
   // 真越界仍要拦：H1 不是 agents/ 的 owner
   const out = classifyChanges(['agents/BOARD.md'], l0Registry, { actor: 'H1' });
   assert.equal(out.violations[0].code, 'OUT_OF_SCOPE');
@@ -195,7 +207,10 @@ test('roster 解析覆盖 L0（agents: 段里的主 agent 同样做一致性检�
     '    permissions:',
     '      write_scope: ["design/"]',
   ].join('\n');
-  assert.deepEqual(parseRosterAgents(text).map((a) => a.id), ['L0', 'M1']);
+  assert.deepEqual(
+    parseRosterAgents(text).map((a) => a.id),
+    ['L0', 'M1'],
+  );
 });
 
 test('findRetiredSeatUsage 不再把现役 L0 误报为旧席残留', () => {

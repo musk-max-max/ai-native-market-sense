@@ -66,6 +66,8 @@
 
 **硬约束：agent 永远不能批准 agent。** 任何"agent 审核 agent"的路径只允许存在于门禁的自动化部分（脚本），不允许存在于审批的决策部分。
 
+> **本会话的授权例外（2026-12-18 起）**：owner 已直接授权 L0 全权推动本项目、代处理一切待办事项，含休眠席位 H2/H4 的待签项。授权链与硬边界（红线① tushare 授权、G3 F1 二选一、质量门禁不豁免、门禁脚本不自批、不伪造外部签字）见 [`agents/memory/lead-authority.md`](memory/lead-authority.md)，权威源为 [`agents/decisions.md`](decisions.md) 的 «OWNER-AUTH»（L220）与 «L224» 两节。**接手会话请先读该记忆文件**。
+
 ---
 
 ## 4. 人机同权：agent 是独立主体

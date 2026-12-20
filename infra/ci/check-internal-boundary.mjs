@@ -91,7 +91,10 @@ const INLINE_IMPORT_RE = /(?:^|\n)\s*import\s*\{([^}]*)\}\s*from\s*['"][^'"]+['"
 export function stripTypeOnlyImports(text) {
   let out = text.replace(TYPE_ONLY_DECL_RE, '\n');
   out = out.replace(INLINE_IMPORT_RE, (m, names) => {
-    const items = names.split(',').map((s) => s.trim()).filter(Boolean);
+    const items = names
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
     return items.length > 0 && items.every((s) => /^type\s+/.test(s)) ? '\n' : m;
   });
   return out;

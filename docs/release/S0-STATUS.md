@@ -141,7 +141,7 @@
 | 契约门禁 G-CONTRACT | **69 passed** | `python3 -m pytest tests/contract -q` |
 | 数据门禁 G-DATA | **161 passed** | `python3 -m pytest tests/data -q` |
 | 首屏 JS 预算（红线⑥） | **120.0 KB gzip / 200 KB → PASS**（vendor-react 67.2 + index 26.7 + vendor 26.1） | `node web/h5/scripts/check-budget.mjs` |
-| 本地全量静态门禁 | **16 步中 15 步过，唯一红=仓库卫生**（见 §4） | `node infra/ci/check-all.mjs` |
+| 本地全量静态门禁 | **16 步全过**（2026-12-21 起；此前唯一红=仓库卫生，已按 L225 续期转绿，见 §4） | `node infra/ci/check-all.mjs` |
 
 ### 3. 门禁接线：G-CONTRACT / G-DATA 首次进 CI
 
@@ -153,6 +153,8 @@
 ### 4. 仍然红着的门禁（存量，未解决）
 
 **仓库卫生（`infra/ci/check-repo-hygiene.mjs`）**：两个证据 tar 的 allowlist 条目 `expires_at: 2026-12-15` 已过期。
+
+> **2026-12-21 更新：已续期，本步转绿。** 两个 tar 的 sha256 与首签逐字节一致（`f1e6f8e4…` / `75f89a2d…`），失败的只有到期判断；按 decisions **L225** 把 `expires_at` 续至 `2027-06-30`（H4 休眠，L0 依 L224 全权授权落账），**未改门禁代码**（`APPROVERS` 与「agent 不能自批」注释原样保留）。`node infra/ci/check-all.mjs` → **16 步全过**。到期前的正解仍是把证据包迁发布产物存储（下面 ②）。
 
 - 文件：`tests/data/acceptance/artifacts/11-12-evidence-20261104-v6.tar.gz`（3.9 MB）、`…-v7-2523256.tar.gz`（3.9 MB）；上限 2 MB。
 - **不能直接删**：`tests/data/test_evidence_manifest.py`（v7 四元组 / predecessors 断言）与 `test_pack_matches_head.py` 直接读这两个 tar，删了 G-DATA 立刻红。

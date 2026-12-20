@@ -56,7 +56,10 @@ const helmFiles = walk(HELM_DIR);
 const templates = helmFiles.filter((f) => f.includes(`${join('market-sense', 'templates')}`));
 const valuesFiles = helmFiles.filter((f) => /values[^/]*\.ya?ml$/.test(f));
 
-check('infra/helm 下存在 chart（templates/ + values.yaml）', templates.length > 0 && valuesFiles.length > 0);
+check(
+  'infra/helm 下存在 chart（templates/ + values.yaml）',
+  templates.length > 0 && valuesFiles.length > 0,
+);
 
 // 1 + 2. 模板层：不得有 CronJob / 常驻 worker 入口
 const cronHits = templates.filter((f) => /^\s*kind:\s*CronJob\s*$/m.test(readFileSync(f, 'utf8')));
@@ -80,12 +83,20 @@ for (const file of valuesFiles) {
   for (const [index, line] of text.split('\n').entries()) {
     // 只看非注释行；`seed:` 段的键不是 worker 段。
     if (/^\s*#/.test(line)) continue;
-    if (/^\s*worker:\s*$/.test(line) || /^\s*image\.worker\b/.test(line) || /^\s{2}worker:\s*$/.test(line)) {
+    if (
+      /^\s*worker:\s*$/.test(line) ||
+      /^\s*image\.worker\b/.test(line) ||
+      /^\s{2}worker:\s*$/.test(line)
+    ) {
       workerValueHits.push(`${relative(ROOT, file)}:${index + 1}`);
     }
   }
 }
-check('values 不含常驻 worker 段（worker: / image.worker）', workerValueHits.length === 0, workerValueHits.join(', '));
+check(
+  'values 不含常驻 worker 段（worker: / image.worker）',
+  workerValueHits.length === 0,
+  workerValueHits.join(', '),
+);
 
 // 4-6. 渲染层（helm 不可用时降级为静态，只告警不失败；CI 内 helm 固定 3.16.2）
 const helmAvailable = (() => {
@@ -98,7 +109,10 @@ const helmAvailable = (() => {
 })();
 
 function render(args) {
-  return execFileSync(HELM, ['template', 'seed-verify', CHART, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  return execFileSync(HELM, ['template', 'seed-verify', CHART, ...args], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
 }
 
 if (!helmAvailable) {
@@ -113,11 +127,21 @@ if (!helmAvailable) {
   } catch (error) {
     check('默认 values 渲染成功', false, String(error.stderr || error.message).slice(0, 300));
   }
-  check('seed 默认关闭：默认渲染不含 kind: Job（触发是显式动作）', !/^\s*kind:\s*Job\s*$/m.test(defaultRender));
+  check(
+    'seed 默认关闭：默认渲染不含 kind: Job（触发是显式动作）',
+    !/^\s*kind:\s*Job\s*$/m.test(defaultRender),
+  );
 
   let seedRender = '';
   try {
-    seedRender = render(['-f', devValues, '--set', 'seed.enabled=true', '--set', 'seed.secretName=market-sense-ingest']);
+    seedRender = render([
+      '-f',
+      devValues,
+      '--set',
+      'seed.enabled=true',
+      '--set',
+      'seed.secretName=market-sense-ingest',
+    ]);
     check('seed.enabled=true 渲染成功', true);
   } catch (error) {
     check('seed.enabled=true 渲染成功', false, String(error.stderr || error.message).slice(0, 300));
@@ -127,18 +151,27 @@ if (!helmAvailable) {
     .filter((doc) => /^\s*kind:\s*Job\s*$/m.test(doc))
     .join('\n');
   check('seed.enabled=true 渲染出 kind: Job', seedDoc.length > 0);
-  check('seed Job restartPolicy: Never（ADR-003 一次性 Job）', /^\s*restartPolicy:\s*Never\s*$/m.test(seedDoc));
+  check(
+    'seed Job restartPolicy: Never（ADR-003 一次性 Job）',
+    /^\s*restartPolicy:\s*Never\s*$/m.test(seedDoc),
+  );
   check(
     'seed Job backoffLimit 是有界数字（不自动重试/有界重试）',
     /^\s*backoffLimit:\s*\d+\s*$/m.test(seedDoc),
   );
-  check('seed Job activeDeadlineSeconds 有界（不会无限挂住）', /^\s*activeDeadlineSeconds:\s*\d+\s*$/m.test(seedDoc));
-  check('seed Job 从 Secret 注入凭据（PG_DSN/TUSHARE_TOKEN 不写进 values）', /^\s*-\s*secretRef:/m.test(seedDoc));
-  check('seed Job 挂 PVC 落审计 manifest（禁止 emptyDir）', /^\s*claimName:\s*\S+-seed-data\s*$/m.test(seedDoc));
   check(
-    'seed Job 跑真实存在的入口（production-sync.sh）',
-    /production-sync\.sh/.test(seedDoc),
+    'seed Job activeDeadlineSeconds 有界（不会无限挂住）',
+    /^\s*activeDeadlineSeconds:\s*\d+\s*$/m.test(seedDoc),
   );
+  check(
+    'seed Job 从 Secret 注入凭据（PG_DSN/TUSHARE_TOKEN 不写进 values）',
+    /^\s*-\s*secretRef:/m.test(seedDoc),
+  );
+  check(
+    'seed Job 挂 PVC 落审计 manifest（禁止 emptyDir）',
+    /^\s*claimName:\s*\S+-seed-data\s*$/m.test(seedDoc),
+  );
+  check('seed Job 跑真实存在的入口（production-sync.sh）', /production-sync\.sh/.test(seedDoc));
   check(
     'seed Job 有操作人（production-sync.sh 缺 DATA_IMPORT_OPERATOR 直接失败，H4 m00801）',
     /- name:\s*DATA_IMPORT_OPERATOR\s*\n\s+value:\s*\S+/.test(seedDoc),
@@ -175,9 +208,12 @@ if (!helmAvailable) {
   };
   mustFail('缺 seed.secretName 时渲染失败（凭据不许写进 values）', ['--set', 'seed.enabled=true']);
   mustFail('关掉 seed.persistence 时渲染失败（审计证据必须落持久卷）', [
-    '--set', 'seed.enabled=true',
-    '--set', 'seed.secretName=x',
-    '--set', 'seed.persistence.enabled=false',
+    '--set',
+    'seed.enabled=true',
+    '--set',
+    'seed.secretName=x',
+    '--set',
+    'seed.persistence.enabled=false',
   ]);
 }
 
@@ -190,7 +226,9 @@ if (process.argv.includes('--json')) {
     for (const f of failures) console.error(`  ✗ ${f}`);
     console.error(`\nADR-003 seed Job 守卫失败：${failures.length} 项`);
   } else {
-    console.log(`\nADR-003 seed Job 守卫通过：${passes.length} 项（P0 无常驻 worker；seed 为一次性 Job）`);
+    console.log(
+      `\nADR-003 seed Job 守卫通过：${passes.length} 项（P0 无常驻 worker；seed 为一次性 Job）`,
+    );
   }
 }
 process.exit(failures.length === 0 ? 0 : 1);
