@@ -118,6 +118,13 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
+      # services/ingest 的 test 脚本是 `python -m pytest`（pnpm -r 会跑到），
+      # runner 默认的 python 没有 pytest/PyYAML，且不一定有 `python` 别名。
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 固定版本 Python 测试依赖（services/ingest 用 pytest）
+        run: pip install "pytest==7.4.4" "PyYAML==6.0.2"
       - run: pnpm install --frozen-lockfile
       - name: 运行测试（infra CI 测试 + 各 workspace 自身 test）
         run: pnpm test
@@ -542,7 +549,12 @@ jobs:
         run: |
           for script in infra/ci/*.sh infra/scripts/*.sh; do
             bash -n "$script"
-            dash -n "$script"
+            # 只有 shebang 声明 #!/bin/sh 的脚本才用 dash 校验；bash 脚本本来就允许
+            # [[ ]]、$(( )) 等 bash 专有语法（deploy.sh / rollback.sh / preview-reap.sh 都在用），
+            # 无条件 dash -n 会全红（2026-12-21 实测：iac job 红在此步）。
+            if [ "$(head -1 "$script")" = "#!/bin/sh" ]; then
+              dash -n "$script"
+            fi
           done
       - name: 告警 ↔ runbook（IaC 侧同步）
         run: node infra/ci/check-runbooks.mjs
