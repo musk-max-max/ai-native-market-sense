@@ -2664,3 +2664,16 @@ Open objectives: ①H3 正式回签 f58 前端快照（A7 已发）②H3 回签�
 - **遵守的边界（L224 §4）**：**没有改门禁代码**。`check-repo-hygiene.mjs:17` 的 `APPROVERS = ['H4','H5','H1','H2']` 与注释「agent 不能自批」原样保留；本次是**按机制走流程**（以人类席位名义落账 + decisions.md 留完整审计链），不是放宽脚本。到期机制仍然有效，2027-06-30 后会再次红。
 - **到期前的正确解**：把两个 tar 迁到发布产物存储（对象存储 / release asset），仓内只留 SHA256SUMS 与下载 locator，`tests/data` 改为从 locator 取；这是 L222 记录的三条路里的正解，仍未做。
 - **复验**：`node infra/ci/check-repo-hygiene.mjs` → 通过；`node infra/ci/check-all.mjs` → **16 步全过**（首次全绿）。
+
+## L226 — CI 二根因修复：unit 缺 Python 测试依赖 + iac 无条件 dash -n（L0 亲跑，2026-12-21）
+
+- **触发**：commit 0589ba1（L224 CI 三根因修复）推送后，run 50656801281 的失败面从 7 个 job 收窄到 2 个：`unit tests`、`iac`。gates / web-quality / typecheck 全部转绿。
+- **根因①（unit）**：`services/ingest/package.json:7` 的 `"test": "python -m pytest"` 会被根 `pnpm test` 的 `pnpm -r --if-present test` 递归执行；而 unit job 只有 `setup-node` + `pnpm install`，没有 python、没有 pytest/PyYAML，`python` 别名在 ubuntu-24.04 上也不保证存在。
+  - 修法：unit job 加 `actions/setup-python@v5`（3.12）+ `pip install "pytest==7.4.4" "PyYAML==6.0.2"`（与 gates job 同版本）。
+  - 依赖取证：`grep -rhE '^(import|from) ' services/ingest/{src,tests}` 的三方依赖只有 `pytest`(10) 与 `yaml`(1)，其余全是标准库 + `market_ingest` 自身；`pyproject.toml` 的 `[project.optional-dependencies].dev` 也只有 pytest/mypy，而 unit job 不跑 mypy。
+- **根因②（iac）**：`.github/workflows/ci.yml` 的「Shell 脚本语法检查（bash + POSIX dash）」对 `infra/ci/*.sh` 与 `infra/scripts/*.sh` **无条件**跑 `dash -n`；但这 9 个脚本里只有 `infra/scripts/db-migrate.sh` 是 `#!/bin/sh`，其余 8 个（`install-oasdiff.sh`、`bootstrap-dev.sh`、`deploy.sh`、`preview-down.sh`、`preview-reap.sh`、`preview-up.sh`、`rollback.sh`、`smoke.sh`）都是 `#!/usr/bin/env bash`，正文大量使用 `[[ ]]`、`$(( ))`、`local`、`=~`（实测 grep：deploy.sh 8 处 `[[ ]]`、rollback.sh 5 处、preview-reap.sh 7 处、smoke.sh 3 处）。
+  - 修法：按 shebang 分派 —— `if [ "$(head -1 "$script")" = "#!/bin/sh" ]; then dash -n "$script"; fi`；bash 脚本只跑 `bash -n`。
+  - 为什么不是「把 bash 脚本改成 POSIX」：`deploy.sh`/`rollback.sh` 的生产逻辑依赖 `[[ ]]` 与算术 `(( ))`，改写成 POSIX 是高风险重构，且 ADR/runbook 都以 bash 为准；POSIX 性只对 `db-migrate.sh` 有硬要求（容器内是 postgres:16 的 dash），而它已由 `infra/ci/check-posix-scripts.mjs` 的 12 项静态守卫独立覆盖（该守卫检查 shebang + 13 类 bash-only 构造 + compose 调用方式），比 `dash -n` 更严格。
+- **本地验证**：`bash -n` 全部 9 个脚本通过；shebang 分派后只有 `db-migrate.sh` 进 dash 分支；`python3 -m pytest services/ingest -q` → 258 passed；`python3 -c yaml.safe_load` 解析 ci.yml 通过（unit 步骤 = checkout → pnpm → setup-node → setup-python → pip → pnpm install → pnpm test → summary）；`actionlint` + shellcheck 0 findings；`prettier --check` 通过。
+- **提交**：`03b4af1 L226: CI 二根因修复（unit 缺 python 测试依赖 / iac 无条件 dash -n）`，已推送 origin/main。
+- **教训**：`pnpm -r test` 会跨语言递归（ingest 是 Python 包但有 package.json 壳），所以任何跑 `pnpm test` 的 job 都必须同时准备 Node 与 Python 工具链；同理，任何「对所有 .sh 跑同一个 shell 检查器」的门禁都该先按 shebang 分派。
