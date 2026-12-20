@@ -173,6 +173,18 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      # G-DATA 里的 tests/data/test_startup_matrix.py 要跑 services/market 的 tsx runner
+      # （tests/data/acceptance/startup_matrix_runner.ts），没装 node 依赖时 17 个用例直接 error
+      # （2026-12-21 实测：干净 clone 上 `pytest tests/data` = 1 failed + 17 errors）。
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - name: 安装 node 依赖（G-DATA 需要 tsx）
+        run: pnpm install --frozen-lockfile
       - name: 固定版本测试依赖（禁 latest；与 CI_MOUNT.md §2 骨架一致）
         run: pip install "pytest==7.4.4" "PyYAML==6.0.2" "jsonschema==4.23.0" "rfc3339-validator==0.1.4"
       - name: oasdiff 1.35.0（G-CONTRACT 的破坏性 diff 依赖，版本锁定 + sha256）
@@ -201,8 +213,9 @@ jobs:
             echo ''
             echo '| gate | 命令 |'
             echo '| --- | --- |'
-            echo '| G-CONTRACT | `python3 -m pytest tests/contract -q` |'
-            echo '| G-DATA | `python3 -m pytest tests/data -q` |'
+            # 反引号必须在双引号内转义：单引号里的 `\`` 会原样输出反斜杠，且 shellcheck 判 SC2016。
+            echo "| G-CONTRACT | \`python3 -m pytest tests/contract -q\` |"
+            echo "| G-DATA | \`python3 -m pytest tests/data -q\` |"
             echo ''
             echo '> skip 视为失败；门禁自身自证（test_gate_selfcheck / test_bad_data_injection）红 = 门禁失效，优先级最高。'
           } >> "$GITHUB_STEP_SUMMARY"
@@ -276,6 +289,11 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # check-budget 读的是 dist/assets/*.js（构建产物），不先 build 会直接
+      # `未找到构建产物` 退出 1（2026-12-21 实测：web quality job 红在此）。
+      # 本 job 不做 typecheck（typecheck job 已覆盖），build 只为产出 dist 供预算与 testid 检查。
+      - name: 构建（产出 dist/ 供预算与 testid 检查）
+        run: pnpm --filter @market-sense/h5 run build
       - name: 首屏 JS 预算（A7 规则：≤200KB gzip）
         run: pnpm --filter @market-sense/h5 run check:budget
       - name: testid 契约（与 tests/e2e/testids.json 对齐）
@@ -285,8 +303,8 @@ jobs:
           {
             echo '### web 质量门禁'
             echo ''
-            echo '- `check:budget`：首屏 JS gzip ≤ 200KB（当前脚本实测 PASS）'
-            echo '- `check:testids`：data-testid 与 E2E 选择器对齐（当前脚本实测 PASS）'
+            echo "- \`check:budget\`：首屏 JS gzip ≤ 200KB（当前脚本实测 PASS）"
+            echo "- \`check:testids\`：data-testid 与 E2E 选择器对齐（当前脚本实测 PASS）"
           } >> "$GITHUB_STEP_SUMMARY"
 
   db-schema:
@@ -380,7 +398,7 @@ jobs:
             echo '### ⚠️ e2e 未验证'
             echo ''
             echo '本 job 依赖 docker，本地环境没有 docker，**从未本地跑过**。'
-            echo '当前 `continue-on-error: true`：红灯不阻塞工作流，但也**不代表通过**。'
+            echo "当前 \`continue-on-error: true\`：红灯不阻塞工作流，但也**不代表通过**。"
             echo '首次在 GitHub runner 连续 3 次绿后，才允许去掉 continue-on-error 并转为必绿门禁。'
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/checkout@v4

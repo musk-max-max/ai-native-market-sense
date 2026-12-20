@@ -64,7 +64,7 @@ jobs:
             echo "- host：\`pr-${{ github.event.pull_request.number }}.preview.market-sense.invalid\`"
             echo "- 镜像 tag：\`pr-${{ github.event.pull_request.number }}\`"
             echo ''
-            echo '> 销毁：关闭/合并 PR 触发 preview-down，或手动跑 `infra/scripts/preview-down.sh`。'
+            echo "> 销毁：关闭/合并 PR 触发 preview-down，或手动跑 \`infra/scripts/preview-down.sh\`。"
           } >> "$GITHUB_STEP_SUMMARY"
       - name: 未配置 KUBE_CONFIG：显式 skip
         if: env.KUBE_CONFIG == ''
@@ -73,7 +73,7 @@ jobs:
           {
             echo '### preview SKIPPED'
             echo ''
-            echo '仓库未配置 `KUBE_CONFIG` secret，远端 preview 环境未开通。'
+            echo "仓库未配置 \`KUBE_CONFIG\` secret，远端 preview 环境未开通。"
             echo '这是显式 skip，不是检查通过；开通后本 job 会自动生效。'
           } >> "$GITHUB_STEP_SUMMARY"
 

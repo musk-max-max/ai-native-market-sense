@@ -6,18 +6,18 @@
   "description": "market-sense-h5 · C 端 H5（P0 个股页竖切片）。owner: A7。",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && node scripts/copy-snapshot.mjs --check && vite build && node scripts/check-bundle-compliance.mjs",
+    "build": "tsc --noEmit && node --import tsx scripts/copy-snapshot.mjs --check && vite build && node --import tsx scripts/check-bundle-compliance.mjs",
     "preview": "vite preview",
     "start": "node server.mjs",
     "typecheck": "tsc --noEmit",
     "check:budget": "node scripts/check-budget.mjs",
     "check:testids": "node scripts/check-testids.mjs",
-    "check:sources": "node --test test/source-labels.test.ts",
-    "check:compliance": "node --test test/compliance.test.ts",
-    "check:copy": "node scripts/copy-snapshot.mjs --check",
-    "check:bundle": "node scripts/check-bundle-compliance.mjs",
-    "check:dom": "node scripts/check-dom-compliance.mjs",
-    "test": "node --test test/*.test.ts"
+    "check:sources": "node --import tsx --test test/source-labels.test.ts",
+    "check:compliance": "node --import tsx --test test/compliance.test.ts",
+    "check:copy": "node --import tsx scripts/copy-snapshot.mjs --check",
+    "check:bundle": "node --import tsx scripts/check-bundle-compliance.mjs",
+    "check:dom": "node --import tsx scripts/check-dom-compliance.mjs",
+    "test": "node --import tsx --test test/*.test.ts"
   },
   "dependencies": {
     "@market-sense/api-client": "workspace:*",
@@ -29,6 +29,7 @@
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
     "@vitejs/plugin-react": "^5.1.0",
+    "tsx": "4.23.15",
     "typescript": "^5.9.3",
     "vite": "^7.1.0"
   }

@@ -202,11 +202,12 @@ jobs:
           {
             echo '## Release gate 结果'
             echo
-            echo "- 镜像 tag: `${{ inputs.image_tag || github.ref_name }}`"
+            # 双引号内的反引号会被 shell 当命令替换执行（SC2006 真 bug，2026-12-21 修）。
+            echo "- 镜像 tag: \`${{ inputs.image_tag || github.ref_name }}\`"
             echo "- 放行说明: ${{ inputs.reason || '（tag 触发）' }}"
             echo "- 口径: \`tests/contract/CI_MOUNT.md §7\`（退出码 2 = 缺配置，按失败处理）"
             echo "- e2e 真栈状态见 \`.e2e-status.json\` artifact"
-            echo "- **④ 口径（L91 内网裁定）**：内网可达 + 公网不可达；详见 `docs/runbook/exposure-verification.md` 与 `infra/evidence/exposure-*.txt`"
+            echo "- **④ 口径（L91 内网裁定）**：内网可达 + 公网不可达；详见 \`docs/runbook/exposure-verification.md\` 与 \`infra/evidence/exposure-*.txt\`"
             echo "- **NetworkPolicy：UNVERIFIED**（随 L91 无公网入口，真集群验证降级为历史项；责任人 H5，不计入 PASS）"
             if [ -z "${{ vars.PUBLIC_HOST }}" ]; then
               echo "- **公网不可达：UNVERIFIED**（未配置 vars.PUBLIC_HOST；ECS 侧证据见 exposure-internal）"

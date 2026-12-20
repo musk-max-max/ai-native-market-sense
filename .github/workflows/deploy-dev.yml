@@ -80,10 +80,11 @@ jobs:
           {
             echo '### deploy dev 完成'
             echo ''
+            # 反引号是 Markdown 代码标记，必须原样输出；单引号内写 \` 会带上反斜杠（SC2016 误报源）。
             echo "- image tag：\`$IMAGE_TAG\`"
             echo "- commit：\`$COMMIT_SHA\`"
             echo "- 灰度档位：$STAGE（每档 ≥30min 由 deploy.sh 校验，ALLOW_FAST_PROMOTE 仅本地演练）"
-            echo '- 回滚：run workflow `rollback`（dev）'
+            echo "- 回滚：run workflow \`rollback\`（dev）"
           } >> "$GITHUB_STEP_SUMMARY"
       - name: smoke（/healthz 必须 200；行情/自选未实现只 WARN）
         if: env.KUBE_CONFIG != ''

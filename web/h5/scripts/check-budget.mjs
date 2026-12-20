@@ -24,7 +24,9 @@ if (!existsSync(ASSETS_DIR)) {
 }
 
 const files = readdirSync(ASSETS_DIR)
-  .filter((name) => name.endsWith('.js'))
+  // macOS 在 exFAT/网络卷上会为每个文件生成 `._name` AppleDouble 元数据副本，
+  // 它们不是构建产物；不过滤会把预算虚高（本机实测多算 0.6KB gzip）。
+  .filter((name) => name.endsWith('.js') && !name.startsWith('._'))
   .map((name) => {
     const path = join(ASSETS_DIR, name);
     const source = readFileSync(path);
