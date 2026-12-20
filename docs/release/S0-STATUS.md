@@ -126,7 +126,7 @@
 | 旧结论（2026-11-04） | 当前事实（2026-12-18） | 证据 |
 |---|---|---|
 | 仓无 git remote，P0 记「未发布」（L78） | 已配 `origin`（`git@github.com:musk-max-max/ai-native-market-sense.git`）与 `ecs`（`lyuddu@47.120.16.239:/opt/market-sense`）；`origin/main` = `b0499ef`（2026-11-24 14:50） | `git remote -v`、`git ls-remote --heads origin` |
-| CI 从未在真实 runner 跑过 | **仍无法从本机核验**：本机无 `gh` CLI、无 GitHub token，拿不到 Actions 运行记录；只能确认 workflow 已存在且本地静态门禁全过。**不得据此写「CI 通过」** | `command -v gh` 无输出 |
+| CI 从未在真实 runner 跑过 | ~~无法核验~~ → **已可核验（2026-12-21）**：仓库是 **public**，`GET /repos/musk-max-max/ai-native-market-sense/actions/runs` 免 token 可读（job 级日志仍需 admin，但 run/job/step 的 conclusion 与失败 step 名可读）。当前 **run 50658896491（head `522ea0c`）= success**：lint+format / typecheck / unit / contracts / gates(G-CONTRACT+G-DATA) / path-guard / runbooks / web-quality / db-schema / iac / e2e-static / ci-gate 全绿；`e2e`（docker 真栈）仍 `continue-on-error` 且失败，按 S0 政策记 PARTIAL、不算通过。历史：workflow 406470919 在 `b0499ef` 及之前 181 次 run **0 次 success**（全部红在 `pnpm install --frozen-lockfile`：node 22.11 < vite 7.3.7 的 `engines: ^20.19.0 \|\| >=22.12.0`，见 decisions L224） | `curl -s https://api.github.com/repos/musk-max-max/ai-native-market-sense/actions/runs` → `conclusion: success`；逐 job：`…/runs/50658896491/jobs` |
 | 本地 main = 唯一分支且未推送 | 本地 main 领先 `origin/main` **32 个提交**（`b0499ef` 是 `main` 的祖先）；即 2026-11-24 之后 32 个提交从未推到 origin | `git rev-list --left-right --count origin/main...main` → `0 32` |
 | E2E 11 passed / 1 skipped | 本次未复跑（本机无 docker）；结论状态不变，仍属「仅本机真栈验证过」 | `docker` 命令不存在 |
 | ECS 部署状态 | 本次未能复核：`ssh ecs` 返回 `Permission denied (publickey)`（本机 `id_ed25519` 被拒），无凭据可确认 `/opt/market-sense/repo` 当前 HEAD 与容器状态 | `ssh -v ecs` 日志 |
@@ -177,4 +177,4 @@
 | G2 AI-1/2/3 | 工程证据仍缺（`ai-as-of` testid、无 `as_of` 不渲染负例、13px 字号） | 工程侧 |
 | G3 F1 取数合规 | 仍 PENDING-owner（覆盖 mirror / 切回官方端点，二选一） | owner |
 
-**结论口径**：S0 仍未完成。工程侧门禁已比 2026-11-04 硬得多（G-CONTRACT/G-DATA 接线、ADR-003 守卫从空转变为实跑、契约 waiver 台账归零），但**三条 go-live 卡点全部在工程之外**，仓库卫生也还缺一次人类签字。
+**结论口径**：S0 仍未完成。工程侧门禁已比 2026-11-04 硬得多（G-CONTRACT/G-DATA 接线、ADR-003 守卫从空转变为实跑、契约 waiver 台账归零、**CI 在真实 runner 上首次全绿**），仓库卫生的两次人类签字已于 2026-12-21 由 L0 依 L224 全权授权落账（L225 续期 allowlist、L227 让 H5 证据 transcript 入仓），但**三条 go-live 卡点全部在工程之外**（G1/G3 属 owner，G2 属工程证据缺口）。
