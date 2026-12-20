@@ -451,10 +451,33 @@ jobs:
             echo '```'
             tail -n 60 tests/e2e/up.log
             echo '```'
+            echo '### .state 中间产物'
+            echo ''
+            for f in tests/e2e/.state/*.json; do
+              [ -f "$f" ] || continue
+              echo "- \`$(basename "$f")\`"
+              echo '```json'
+              head -c 1200 "$f"
+              echo '```'
+            done
           } >> "$GITHUB_STEP_SUMMARY"
-          tail -n 10 tests/e2e/up.log | sed -e 's/%/%25/g' -e 's/\r//g' | while IFS= read -r line; do
-            echo "::error::${line}"
-          done
+          # annotation 每步上限 10 条，而 bash -x 的尾部全是 `+ '[' ... ']'` 之类噪声，
+          # 真正有用的「走到哪一步 / 第一个 ERROR」会被挤掉（L228 首轮实测）。
+          # 因此发「进度标记 + 首个 ERROR + 尾部 2 行」的摘要，而不是裸 tail。
+          emit() { sed -e 's/%/%25/g' -e 's/\r//g' | while IFS= read -r line; do echo "::error::${line}"; done; }
+          {
+            echo '--- 进度（==> 标记）---'
+            grep -a '^==> ' tests/e2e/up.log | tail -n 4 || true
+            echo '--- 首个 ERROR ---'
+            grep -a -m 3 -E '^ERROR|ERROR:|Traceback|error:' tests/e2e/up.log || true
+            # 失败步骤自己的输出：从最后一个 `==> seed 第 N/4 步` 标记起 12 行（不含 bash trace 噪声行）。
+            echo '--- 失败步骤输出 ---'
+            grep -a -n '^==> seed 第' tests/e2e/up.log | tail -n 1 | cut -d: -f1 | while IFS= read -r ln; do
+              tail -n +"$ln" tests/e2e/up.log | grep -av '^+ ' | head -n 12 || true
+            done
+            echo '--- 尾部 ---'
+            tail -n 2 tests/e2e/up.log
+          } | emit
       - name: 失败时转储栈日志
         if: failure()
         run: |
