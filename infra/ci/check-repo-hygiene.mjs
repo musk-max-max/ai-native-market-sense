@@ -109,6 +109,25 @@ for (const e of allowlist) {
 }
 for (const err of allowlistErrors) fail(`仓库卫生 allowlist 非法：${err}`);
 const FIXTURE_PREFIXES = ['tests/fixtures/', 'tests/e2e/fixtures/', 'data/golden/'];
+// 证据包 transcript 例外：H5 签字证据里的 *.log 是 evidence-manifest.json 登记的 artifact
+// （check-evidence-manifest.mjs 复算其 sha256），不是运行日志。例外只对「已登记 + 哈希一致」
+// 的文件生效：没登记、哈希不符、或不在 tests/e2e/evidence/ 下 → 仍按日志文件拦。
+function loadManifestArtifacts() {
+  const manifest = path.join(repo, 'infra/evidence/evidence-manifest.json');
+  if (!existsSync(manifest)) return new Map();
+  try {
+    const doc = JSON.parse(readFileSync(manifest, 'utf8'));
+    return new Map((doc.artifacts || []).map((a) => [a.path, a.sha256]));
+  } catch {
+    return new Map();
+  }
+}
+const MANIFEST_ARTIFACTS = loadManifestArtifacts();
+function isManifestTranscript(rel, abs) {
+  if (!rel.startsWith('tests/e2e/evidence/') || !MANIFEST_ARTIFACTS.has(rel)) return false;
+  const actual = createHash('sha256').update(readFileSync(abs)).digest('hex');
+  return actual === String(MANIFEST_ARTIFACTS.get(rel));
+}
 const FORBIDDEN = [
   { name: '.env 文件', re: /(^|\/)\.env(\.|$)/ },
   { name: 'kubeconfig', re: /(^|\/)kubeconfig[^/]*$/i },
@@ -141,8 +160,14 @@ try {
 }
 
 for (const rel of files) {
+  const absPath = path.join(repo, rel);
   for (const rule of FORBIDDEN) {
-    if (rule.re.test(rel)) fail(`禁止提交 ${rule.name}：${rel}`);
+    if (!rule.re.test(rel)) continue;
+    if (isManifestTranscript(rel, absPath)) {
+      console.log(`✅ 证据 transcript 已登记且哈希一致（evidence-manifest.json）：${rel}`);
+      continue;
+    }
+    fail(`禁止提交 ${rule.name}：${rel}`);
   }
   const abs = path.join(repo, rel);
   let st;

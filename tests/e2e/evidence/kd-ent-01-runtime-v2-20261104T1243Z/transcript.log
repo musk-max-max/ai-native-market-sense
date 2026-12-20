@@ -1,0 +1,370 @@
+run_id: kd-ent-01-runtime-v2-20261104T1243Z
+started_at: 2026-11-04T20:43:42+08:00
+executed_by: A12 qa-e2e (via ssh root@47.120.16.239)
+host: heyuan (172.19.0.1)
+uname: Linux heyuan 5.15.0-179-generic #189-Ubuntu SMP Tue May 5 18:20:56 UTC 2026 x86_64 x86_64 x86_64 GNU/Linux
+docker: Docker version 29.9.3, build 5457199
+docker_compose: 5.7.0
+repo: /opt/market-sense @ 0c78433
+compose_files: docker-compose.a12.yml (= A12 commit 0a6beba docker-compose.yml), docker-compose.entitlement-positive.yml, /tmp/a12-images2.override.yml (api=e2e-ent-positive-api:latest built from ECS repo)
+project: e2e-ent-positive (isolated; default project market-sense-e2e only read via 8081)
+ports: api 127.0.0.1:8091 web 127.0.0.1:3011 replay 127.0.0.1:18091 (loopback only)
+fixtures: tests/fixtures/tushare synthetic recordings (SYNTHETIC-*/last_price 9999.99; L32, not real tushare payloads)
+=== 2026-11-04T20:43:42+08:00 clean teardown (positive project only)
+ Container e2e-ent-positive-web-1 Stopping 
+ Container e2e-ent-positive-web-1 Stopped 
+ Container e2e-ent-positive-web-1 Removing 
+ Container e2e-ent-positive-web-1 Removed 
+ Container e2e-ent-positive-api-1 Stopping 
+ Container e2e-ent-positive-api-1 Stopped 
+ Container e2e-ent-positive-api-1 Removing 
+ Container e2e-ent-positive-api-1 Removed 
+ Container e2e-ent-positive-tushare-replay-1 Stopping 
+ Container e2e-ent-positive-postgres-1 Stopping 
+ Container e2e-ent-positive-redis-1 Stopping 
+ Container e2e-ent-positive-redis-1 Stopped 
+ Container e2e-ent-positive-redis-1 Removing 
+ Container e2e-ent-positive-redis-1 Removed 
+ Container e2e-ent-positive-postgres-1 Stopped 
+ Container e2e-ent-positive-postgres-1 Removing 
+ Container e2e-ent-positive-postgres-1 Removed 
+ Container e2e-ent-positive-tushare-replay-1 Stopped 
+ Container e2e-ent-positive-tushare-replay-1 Removing 
+ Container e2e-ent-positive-tushare-replay-1 Removed 
+ Volume e2e-ent-positive_pgdata Removing 
+ Network e2e-ent-positive_app-net Removing 
+ Volume e2e-ent-positive_pgdata Removed 
+ Network e2e-ent-positive_app-net Removed 
+rc=0
+=== 2026-11-04T20:44:03+08:00 up infra
+ Network e2e-ent-positive_app-net Creating 
+ Network e2e-ent-positive_app-net Creating 
+ Volume e2e-ent-positive_pgdata Creating 
+ Volume e2e-ent-positive_pgdata Creating 
+ Volume e2e-ent-positive_pgdata Created 
+ Volume e2e-ent-positive_pgdata Created 
+ Network e2e-ent-positive_app-net Created 
+ Network e2e-ent-positive_app-net Created 
+ Container e2e-ent-positive-tushare-replay-1 Creating 
+ Container e2e-ent-positive-redis-1 Creating 
+ Container e2e-ent-positive-postgres-1 Creating 
+ Container e2e-ent-positive-tushare-replay-1 Created 
+ Container e2e-ent-positive-redis-1 Created 
+ Container e2e-ent-positive-postgres-1 Created 
+ Container e2e-ent-positive-tushare-replay-1 Starting 
+ Container e2e-ent-positive-postgres-1 Starting 
+ Container e2e-ent-positive-redis-1 Starting 
+ Container e2e-ent-positive-tushare-replay-1 Started 
+ Container e2e-ent-positive-postgres-1 Started 
+ Container e2e-ent-positive-redis-1 Started 
+ Container e2e-ent-positive-tushare-replay-1 Waiting 
+ Container e2e-ent-positive-postgres-1 Waiting 
+ Container e2e-ent-positive-redis-1 Waiting 
+ Container e2e-ent-positive-tushare-replay-1 Healthy 
+ Container e2e-ent-positive-redis-1 Healthy 
+ Container e2e-ent-positive-postgres-1 Healthy 
+rc=0
+=== 2026-11-04T20:44:09+08:00 seed db-migrate
+ Container e2e-ent-positive-postgres-1 Running 
+ Container e2e-ent-positive-postgres-1 Waiting 
+ Container e2e-ent-positive-postgres-1 Healthy 
+ Container e2e-ent-positive-db-migrate-run-d13847cd1479 Creating 
+ Container e2e-ent-positive-db-migrate-run-d13847cd1479 Created 
+[1;34m[db-bootstrap][0m 静态校验 bootstrap 顺序 / 幂等 / 授权边界
+[1;34m[db-bootstrap][0m ⏭ 容器内无 node：跳过静态校验（CI db-schema job 会独立运行 check-db-bootstrap.mjs；此处不伪装通过）
+[1;34m[db-bootstrap][0m 未设置 APP_DB_MARKET_PASSWORD / APP_DB_LOADER_PASSWORD：跳过密码设置（角色保留现有密码；生产由 secret manager 注入）
+[1;34m[db-bootstrap][0m 环境=dev 顺序=4 个文件
+  - warehouse/dwd/schema.sql
+  - warehouse/serving/schema.sql
+  - infra/db/sql/10_roles.sql
+  - infra/db/sql/20_grants.sql
+[1;34m[db-bootstrap][0m apply 开始（--single-transaction，失败即整体回滚）
+[1;34m[db-bootstrap][0m apply warehouse/dwd/schema.sql
+[1;34m[db-bootstrap][0m apply warehouse/serving/schema.sql
+[1;34m[db-bootstrap][0m apply infra/db/sql/10_roles.sql
+psql:/repo/infra/db/sql/10_roles.sql:65: NOTICE:  created role warehouse_loader
+psql:/repo/infra/db/sql/10_roles.sql:65: NOTICE:  created role market_app
+psql:/repo/infra/db/sql/10_roles.sql:65: NOTICE:  created role ci_deploy_writer
+psql:/repo/infra/db/sql/10_roles.sql:65: NOTICE:  created role reconciler
+psql:/repo/infra/db/sql/10_roles.sql:65: NOTICE:  created role human_hold_clear (NOLOGIN)
+psql:/repo/infra/db/sql/10_roles.sql:65: NOTICE:  created role audit_reader (NOLOGIN)
+psql:/repo/infra/db/sql/10_roles.sql:85: WARNING:  role "warehouse_loader" has not been granted membership in role "market_app" by role "market"
+psql:/repo/infra/db/sql/10_roles.sql:85: WARNING:  role "warehouse_loader" has not been granted membership in role "ci_deploy_writer" by role "market"
+psql:/repo/infra/db/sql/10_roles.sql:85: WARNING:  role "warehouse_loader" has not been granted membership in role "reconciler" by role "market"
+psql:/repo/infra/db/sql/10_roles.sql:85: WARNING:  role "warehouse_loader" has not been granted membership in role "human_hold_clear" by role "market"
+psql:/repo/infra/db/sql/10_roles.sql:85: WARNING:  role "warehouse_loader" has not been granted membership in role "audit_reader" by role "market"
+psql:/repo/infra/db/sql/10_roles.sql:85: WARNING:  role "market_app" has not been granted membership in role "warehouse_loader" by role "market"
+psql:/repo/infra/db/sql/10_roles.sql:85: WARNING:  role "market_app" has not been granted membership in role "ci_deploy_writer" by role "market"
+psql:/repo/infra/db/sql/10_roles.sql:85: WARNING:  role "market_app" has not been granted membership in role "reconciler" by role "market"
+psql:/repo/infra/db/sql/10_roles.sql:85: WARNING:  role "market_app" has not been granted membership in role "human_hold_clear" by role "market"
+psql:/repo/infra/db/sql/10_roles.sql:85: WARNING:  role "market_app" has not been granted membership in role "audit_reader" by role "market"
+psql:/repo/infra/db/sql/10_roles.sql:85: WARNING:  role "ci_deploy_writer" has not been granted membership in role "warehouse_loader" by role "market"
+psql:/repo/infra/db/sql/10_roles.sql:85: WARNING:  role "ci_deploy_writer" has not been granted membership in role "market_app" by role "market"
+psql:/repo/infra/db/sql/10_roles.sql:85: WARNING:  role "ci_deploy_writer" has not been granted membership in role "reconciler" by role "market"
+psql:/repo/infra/db/sql/10_roles.sql:85: WARNING:  role "ci_deploy_writer" has not been granted membership in role "human_hold_clear" by role "market"
+psql:/repo/infra/db/sql/10_roles.sql:85: WARNING:  role "ci_deploy_writer" has not been granted membership in role "audit_reader" by role "market"
+psql:/repo/infra/db/sql/10_roles.sql:85: WARNING:  role "reconciler" has not been granted membership in role "warehouse_loader" by role "market"
+psql:/repo/infra/db/sql/10_roles.sql:85: WARNING:  role "reconciler" has not been granted membership in role "market_app" by role "market"
+psql:/repo/infra/db/sql/10_roles.sql:85: WARNING:  role "reconciler" has not been granted membership in role "ci_deploy_writer" by role "market"
+psql:/repo/infra/db/sql/10_roles.sql:85: WARNING:  role "reconciler" has not been granted membership in role "human_hold_clear" by role "market"
+psql:/repo/infra/db/sql/10_roles.sql:85: WARNING:  role "reconciler" has not been granted membership in role "audit_reader" by role "market"
+psql:/repo/infra/db/sql/10_roles.sql:85: WARNING:  role "human_hold_clear" has not been granted membership in role "warehouse_loader" by role "market"
+psql:/repo/infra/db/sql/10_roles.sql:85: WARNING:  role "human_hold_clear" has not been granted membership in role "market_app" by role "market"
+psql:/repo/infra/db/sql/10_roles.sql:85: WARNING:  role "human_hold_clear" has not been granted membership in role "ci_deploy_writer" by role "market"
+psql:/repo/infra/db/sql/10_roles.sql:85: WARNING:  role "human_hold_clear" has not been granted membership in role "reconciler" by role "market"
+psql:/repo/infra/db/sql/10_roles.sql:85: WARNING:  role "human_hold_clear" has not been granted membership in role "audit_reader" by role "market"
+psql:/repo/infra/db/sql/10_roles.sql:85: WARNING:  role "audit_reader" has not been granted membership in role "warehouse_loader" by role "market"
+psql:/repo/infra/db/sql/10_roles.sql:85: WARNING:  role "audit_reader" has not been granted membership in role "market_app" by role "market"
+psql:/repo/infra/db/sql/10_roles.sql:85: WARNING:  role "audit_reader" has not been granted membership in role "ci_deploy_writer" by role "market"
+psql:/repo/infra/db/sql/10_roles.sql:85: WARNING:  role "audit_reader" has not been granted membership in role "reconciler" by role "market"
+psql:/repo/infra/db/sql/10_roles.sql:85: WARNING:  role "audit_reader" has not been granted membership in role "human_hold_clear" by role "market"
+[1;34m[db-bootstrap][0m apply infra/db/sql/20_grants.sql
+psql:/repo/infra/db/sql/20_grants.sql:51: NOTICE:  skip: public.watchlist_items 尚未迁移；db-migrate.sh 会在迁移后重跑本文件
+psql:/repo/infra/db/sql/20_grants.sql:83: NOTICE:  skip: audit.entitlement_events 尚未迁移；db-migrate.sh 会在迁移后重跑本文件
+psql:/repo/infra/db/sql/20_grants.sql:143: NOTICE:  skip: audit 尚未迁移，跳过 ci/reconciler/human/audit_reader 授权
+psql:/repo/infra/db/sql/20_grants.sql:184: NOTICE:  granted warehouse_loader: DML on 6 dwd_/dim_ relations (no DDL, no TRUNCATE)
+grants applied: market_app => serving SELECT + watchlist DML + audit column INSERT + hold view; warehouse_loader => DWD/DIM DML only; ci/reconciler/human/audit_reader => explicit minimal grants (A5 canonical audit DDL)
+[1;34m[db-bootstrap][0m apply 完成，耗时 0s
+[1;34m[db-bootstrap][0m 校验建议（人工/监控侧）：
+  psql "$DSN" -f infra/db/sql/90_verify_privileges.sql                          # 越权=0（六角色边界）
+  psql "$DSN" -c "SET ROLE market_app; SELECT count(*) FROM serving.serving_quote_latest"       # 可读
+  psql "$DSN" -c "SET ROLE market_app; SELECT count(*) FROM dwd_stock_bar_daily"               # 必须 permission denied
+  psql "$DSN" -c "SET ROLE market_app; SELECT hold FROM audit.entitlement_hold_state"         # hold 只读视图
+  psql "$DSN" -c "SET ROLE warehouse_loader; SELECT count(*) FROM serving.serving_quote_latest" # 必须 permission denied
+  psql "$DSN" -c "SET ROLE audit_reader; SELECT * FROM audit.verify_entitlement_chain()"        # 空=链完整
+  node infra/ci/check-db-bootstrap.mjs
+[1;34m[db-bootstrap][0m OK
+[1;34m[db-migrate][0m 发现 4 个迁移（env=dev）
+  - infra/db/migrations/002_display_safe.sql
+  - services/compliance/migrations/001_audit_entitlement_events.sql
+  - services/compliance/migrations/002_audit_gap.sql
+  - services/market/migrations/001_watchlist.sql
+[1;34m[db-migrate][0m 待执行 4 个：
+  + infra/db/migrations/002_display_safe.sql
+  + services/compliance/migrations/001_audit_entitlement_events.sql
+  + services/compliance/migrations/002_audit_gap.sql
+  + services/market/migrations/001_watchlist.sql
+[1;34m[db-migrate][0m apply infra/db/migrations/002_display_safe.sql
+psql:/tmp/tmp.iylSFs0NdE:1: WARNING:  there is already a transaction in progress
+ pg_advisory_xact_lock 
+-----------------------
+ 
+(1 row)
+
+psql:/tmp/tmp.iylSFs0NdE:29: NOTICE:  column "display_safe" of relation "dim_instrument" already exists, skipping
+psql:/tmp/tmp.iylSFs0NdE:48: NOTICE:  display_safe 列已就绪；serving 视图重放见 db-migrate.sh 第 6.5 步
+WARNING:  there is no transaction in progress
+[1;34m[db-migrate][0m apply services/compliance/migrations/001_audit_entitlement_events.sql
+psql:/tmp/tmp.iylSFs0NdE:1: WARNING:  there is already a transaction in progress
+ pg_advisory_xact_lock 
+-----------------------
+ 
+(1 row)
+
+psql:/tmp/tmp.iylSFs0NdE:245: NOTICE:  view "entitlement_hold_state" does not exist, skipping
+psql:/tmp/tmp.iylSFs0NdE:470: NOTICE:  trigger "entitlement_events_chain_bi" for relation "audit.entitlement_events" does not exist, skipping
+psql:/tmp/tmp.iylSFs0NdE:497: NOTICE:  trigger "entitlement_events_no_update_bu" for relation "audit.entitlement_events" does not exist, skipping
+psql:/tmp/tmp.iylSFs0NdE:502: NOTICE:  trigger "entitlement_events_no_delete_bd" for relation "audit.entitlement_events" does not exist, skipping
+WARNING:  there is no transaction in progress
+[1;34m[db-migrate][0m apply services/compliance/migrations/002_audit_gap.sql
+psql:/tmp/tmp.iylSFs0NdE:1: WARNING:  there is already a transaction in progress
+ pg_advisory_xact_lock 
+-----------------------
+ 
+(1 row)
+
+psql:/tmp/tmp.iylSFs0NdE:98: NOTICE:  trigger "entitlement_events_recorded_at_bi" for relation "audit.entitlement_events" does not exist, skipping
+psql:/tmp/tmp.iylSFs0NdE:129: NOTICE:  constraint "entitlement_events_audit_gap_chk" of relation "entitlement_events" does not exist, skipping
+psql:/tmp/tmp.iylSFs0NdE:187: NOTICE:  constraint "entitlement_events_require_deploy_tier_chk" of relation "entitlement_events" does not exist, skipping
+psql:/tmp/tmp.iylSFs0NdE:203: NOTICE:  constraint "entitlement_events_tier_switch_from_to_chk" of relation "entitlement_events" does not exist, skipping
+psql:/tmp/tmp.iylSFs0NdE:223: NOTICE:  constraint "entitlement_events_observed_required_chk" of relation "entitlement_events" does not exist, skipping
+WARNING:  there is no transaction in progress
+[1;34m[db-migrate][0m apply services/market/migrations/001_watchlist.sql
+psql:/tmp/tmp.iylSFs0NdE:1: WARNING:  there is already a transaction in progress
+ pg_advisory_xact_lock 
+-----------------------
+ 
+(1 row)
+
+WARNING:  there is no transaction in progress
+[1;34m[db-migrate][0m 迁移完成：4 个，耗时 0s
+[1;34m[db-migrate][0m 重放 serving 视图（warehouse/serving/schema.sql，幂等）
+psql:/repo/warehouse/serving/schema.sql:7: NOTICE:  schema "serving" already exists, skipping
+[1;34m[db-migrate][0m 重跑授权（迁移后新表：watchlist_items / audit.entitlement_events）
+psql:/repo/infra/db/sql/20_grants.sql:51: NOTICE:  granted market_app: SELECT/INSERT/UPDATE/DELETE on public.watchlist_items
+psql:/repo/infra/db/sql/20_grants.sql:83: NOTICE:  granted market_app: column-level INSERT on audit.entitlement_events (no hash columns)
+psql:/repo/infra/db/sql/20_grants.sql:83: NOTICE:  granted market_app: SELECT on audit.entitlement_hold_state (hold 读取)
+psql:/repo/infra/db/sql/20_grants.sql:143: NOTICE:  granted: ci_deploy_writer(event INSERT), reconciler(raise_hold/mark_reconciled+hold view), human_hold_clear(clear_hold only), audit_reader(SELECT only)
+psql:/repo/infra/db/sql/20_grants.sql:184: NOTICE:  granted warehouse_loader: DML on 6 dwd_/dim_ relations (no DDL, no TRUNCATE)
+grants applied: market_app => serving SELECT + watchlist DML + audit column INSERT + hold view; warehouse_loader => DWD/DIM DML only; ci/reconciler/human/audit_reader => explicit minimal grants (A5 canonical audit DDL)
+[1;34m[db-migrate][0m 运行权限断言（越权=0 且应有权限齐备）
+psql:/repo/infra/db/sql/90_verify_privileges.sql:219: NOTICE:  verify ok: market_app(serving SELECT + watchlist DML + audit INSERT), warehouse_loader(DWD/DIM DML), 越权=0
+     grantee      | table_schema | privilege_type | grants 
+------------------+--------------+----------------+--------
+ market_app       | audit        | SELECT         |      1
+ market_app       | public       | DELETE         |      1
+ market_app       | public       | INSERT         |      1
+ market_app       | public       | SELECT         |      1
+ market_app       | public       | UPDATE         |      1
+ market_app       | serving      | SELECT         |      5
+ warehouse_loader | public       | DELETE         |      6
+ warehouse_loader | public       | INSERT         |      6
+ warehouse_loader | public       | SELECT         |      6
+ warehouse_loader | public       | UPDATE         |      6
+(10 rows)
+
+psql:/repo/infra/db/sql/90_verify_privileges.sql:447: NOTICE:  entitlement 授权断言通过：hold 只读/人工清；reconciler 仅函数；audit_reader 只读；hash 列不可写
+[1;34m[db-migrate][0m OK
+rc=0
+=== 2026-11-04T20:44:12+08:00 seed ingress
+ Container e2e-ent-positive-postgres-1 Running 
+ Container e2e-ent-positive-tushare-replay-1 Running 
+ Container e2e-ent-positive-tushare-replay-1 Waiting 
+ Container e2e-ent-positive-postgres-1 Waiting 
+ Container e2e-ent-positive-tushare-replay-1 Healthy 
+ Container e2e-ent-positive-postgres-1 Healthy 
+ Container e2e-ent-positive-ingress-run-c30cdf986743 Creating 
+ Container e2e-ent-positive-ingress-run-c30cdf986743 Created 
+[ingress] MARKET_NOW=2026-11-04T15:00:00+08:00
+{
+  "status": "succeeded",
+  "event_id": "mft-20261104T150000-c744139b",
+  "channel": "manual_import",
+  "rows": 5,
+  "conflicts_total": 0,
+  "conflicts": [],
+  "conflicts_rendered": [],
+  "manifest_path": "/data/audit/manifest.jsonl",
+  "snapshot_path": "/data/audit/snapshots/instruments-cc7a6afca90a357879cedd92c75eedeaa5be977291964f01f5998fab0ef36e12.json",
+  "ods_path": "/data/ods/display/instrument/dt=2026-11-04/ing-20261104T150000-f74a18b3-instrument.json",
+  "batch_id": "ing-20261104T150000-f74a18b3-instrument",
+  "note": null,
+  "exit_code": 0
+}
+{
+  "batch_id": "ing-20261104T150000-a12108d1",
+  "dataset": "bars",
+  "status": "succeeded",
+  "halted_reason": null,
+  "instruments_total": 2,
+  "instruments_completed": 0,
+  "instruments_skipped": 2,
+  "chunks_done": 0,
+  "rows_ingested": 0,
+  "factor_rows": 0,
+  "suspended_rows": 0,
+  "rejected_rows": 0,
+  "calls_used": 1,
+  "ods_batches": 0,
+  "started_at": "2026-11-04T15:00:00+08:00",
+  "finished_at": "2026-11-04T15:00:00+08:00",
+  "checkpoint_scopes": {}
+}
+[ingress] rc=0 detail=OK step_file=/state/step-ingest.json
+rc=0
+=== 2026-11-04T20:44:14+08:00 seed warehouse-load
+ Container e2e-ent-positive-postgres-1 Running 
+ Container e2e-ent-positive-postgres-1 Waiting 
+ Container e2e-ent-positive-postgres-1 Healthy 
+ Container e2e-ent-positive-warehouse-load-run-5a3e914f8e14 Creating 
+ Container e2e-ent-positive-warehouse-load-run-5a3e914f8e14 Created 
+[load] ODS_DIR=/data/ods QUALITY_REPORT_PATH=/state/quality.json
+quality score=100.0 grade=green blocked=False
+[report] quality.json → /state/quality.json
+[plan] instruments=5 bars=10 factors=10 suspended=0 fundamentals=0 revisions=0
+[plan] upsert_instrument: 5 行
+[plan] upsert_bar: 10 行
+[plan] upsert_factor: 10 行
+[OK] 已写入：{'upsert_instrument': 5, 'upsert_bar': 10, 'upsert_factor': 10}
+[load] rc=0 detail=OK step_file=/state/step-load.json
+rc=0
+=== 2026-11-04T20:44:17+08:00 seed ingest-report
+ Container e2e-ent-positive-ingest-report-run-eeeea1063c86 Creating 
+ Container e2e-ent-positive-ingest-report-run-eeeea1063c86 Created 
+[report] ready=True failed_step=None reason=None quality=green
+rc=0
+=== 2026-11-04T20:44:18+08:00 up api web
+ Container e2e-ent-positive-postgres-1 Running 
+ Container e2e-ent-positive-redis-1 Running 
+ Container e2e-ent-positive-tushare-replay-1 Running 
+ Container e2e-ent-positive-api-1 Creating 
+ Container e2e-ent-positive-api-1 Created 
+ Container e2e-ent-positive-web-1 Creating 
+ Container e2e-ent-positive-web-1 Created 
+ Container e2e-ent-positive-postgres-1 Waiting 
+ Container e2e-ent-positive-redis-1 Waiting 
+ Container e2e-ent-positive-tushare-replay-1 Waiting 
+ Container e2e-ent-positive-redis-1 Healthy 
+ Container e2e-ent-positive-postgres-1 Healthy 
+ Container e2e-ent-positive-tushare-replay-1 Healthy 
+ Container e2e-ent-positive-api-1 Starting 
+ Container e2e-ent-positive-api-1 Started 
+ Container e2e-ent-positive-api-1 Waiting 
+ Container e2e-ent-positive-api-1 Healthy 
+ Container e2e-ent-positive-web-1 Starting 
+ Container e2e-ent-positive-web-1 Started 
+ Container e2e-ent-positive-web-1 Waiting 
+ Container e2e-ent-positive-redis-1 Waiting 
+ Container e2e-ent-positive-tushare-replay-1 Waiting 
+ Container e2e-ent-positive-postgres-1 Waiting 
+ Container e2e-ent-positive-api-1 Waiting 
+ Container e2e-ent-positive-redis-1 Healthy 
+ Container e2e-ent-positive-tushare-replay-1 Healthy 
+ Container e2e-ent-positive-api-1 Healthy 
+ Container e2e-ent-positive-postgres-1 Healthy 
+ Container e2e-ent-positive-web-1 Healthy 
+rc=0
+=== 2026-11-04T20:44:32+08:00 docker inspect api BEFORE raise_hold
+{"Id":"20a6c2be0a00081c3530c3f3e8b29135870d20f8abf113a925ccacb6c01b7589","Name":"/e2e-ent-positive-api-1","RestartCount":0,"Status":"running","StartedAt":"2026-11-04T12:44:19.154720695Z","FinishedAt":"0001-01-01T00:00:00Z","Image":"e2e-ent-positive-api:latest","ImageID":"sha256:87852ba940e7780b6f24e25e35f30855c5e3457aa6f4a5fd9d2e3503992ae2af"}
+
+=== 2026-11-04T20:44:32+08:00 healthz positive
+rc=0
+{"status":"ok","service":"market-sense-api","version":"0.1.0","uptime_s":13,"domains":["market"],"data_ready":true,"data_quality":"green","entitlement_degraded":false}
+=== 2026-11-04T20:44:32+08:00 quote positive
+rc=0
+{"data":{"instrument_id":"SSE:600519","trade_date":"2026-11-03","last_price":9999.99,"prev_close":9999.99,"change":0,"change_pct":0,"volume":12345600,"amount":123456789000,"suspended":false,"open":9999,"high":10000,"low":9998,"limit_status":"none"},"meta":{"source":{"source":"platform_eod","as_of":"2026-11-03T15:00:00+08:00","staleness_ms":107072532,"source_id":"tushare"},"adjustment":"none","entitlement":{"tier":"c_end_display","is_entitled":true},"disclaimer":{"text":"本页面数据仅供参考，不构成任何投资建议或买卖依据。数据可能存在延迟，请以交易所及上市公司公告为准。","version":"2026.11.1","closable":false}}}
+HTTP/1.1 200 OK
+content-type: application/json; charset=utf-8
+cache-control: no-store
+=== 2026-11-04T20:44:32+08:00 raise_hold(hold_active, tc-e2e-kdent01)
+rc=0
+=== 2026-11-04T20:44:32+08:00 raise_hold raw stdout
+62adab32-d78c-4a42-ab67-41805b2283ab
+HOLD_ID=62adab32-d78c-4a42-ab67-41805b2283ab
+=== 2026-11-04T20:44:32+08:00 sleep 35 (control cache TTL)
+=== 2026-11-04T20:45:07+08:00 quote during hold
+rc=0
+{"type":"https://errors.market-sense.invalid/entitlement-restricted","title":"行情数据暂不可用","status":403,"code":"ENTITLEMENT_RESTRICTED","trace_id":"req-h","detail":"当前版本暂不提供该标的行情数据"}
+HTTP/1.1 403 Forbidden
+content-type: application/problem+json; charset=utf-8
+cache-control: no-store
+=== 2026-11-04T20:45:07+08:00 instrument during hold
+rc=0
+{"data":{"instrument_id":"SSE:600519","exchange":"SSE","name":"贵州茅台","board":"main","security_type":"stock","list_status":"listed","listed_at":"2001-08-27"},"meta":{"source":{"source":"platform_eod","as_of":"2026-11-04T15:00:00+08:00","staleness_ms":20707757,"source_id":"exchange_master"},"entitlement":{"tier":"internal_eval","is_entitled":false}}}
+=== 2026-11-04T20:45:07+08:00 clear_hold(tc-e2e-kdent01, e2e-signer, 64*a)
+rc=0
+
+=== 2026-11-04T20:45:07+08:00 poll recovery (<=30s)
+t+0s status=200
+recovered=1 recovery_seconds=0
+{"data":{"instrument_id":"SSE:600519","trade_date":"2026-11-03","last_price":9999.99,"prev_close":9999.99,"change":0,"change_pct":0,"volume":12345600,"amount":123456789000,"suspended":false,"open":9999,"high":10000,"low":9998,"limit_status":"none"},"meta":{"source":{"source":"platform_eod","as_of":"2026-11-03T15:00:00+08:00","staleness_ms":107107972,"source_id":"tushare"},"adjustment":"none","entitlement":{"tier":"c_end_display","is_entitled":true},"disclaimer":{"text":"本页面数据仅供参考，不构成任何投资建议或买卖依据。数据可能存在延迟，请以交易所及上市公司公告为准。","version":"2026.11.1","closable":false}}}
+HTTP/1.1 200 OK
+content-type: application/json; charset=utf-8
+cache-control: no-store
+=== 2026-11-04T20:45:07+08:00 docker inspect api AFTER clear_hold
+{"Id":"20a6c2be0a00081c3530c3f3e8b29135870d20f8abf113a925ccacb6c01b7589","Name":"/e2e-ent-positive-api-1","RestartCount":0,"Status":"running","StartedAt":"2026-11-04T12:44:19.154720695Z","FinishedAt":"0001-01-01T00:00:00Z","Image":"e2e-ent-positive-api:latest","ImageID":"sha256:87852ba940e7780b6f24e25e35f30855c5e3457aa6f4a5fd9d2e3503992ae2af"}
+
+=== 2026-11-04T20:45:08+08:00 default stack quote
+rc=0
+{"type":"https://errors.market-sense.invalid/entitlement-restricted","title":"行情数据暂不可用","status":403,"code":"ENTITLEMENT_RESTRICTED","trace_id":"req-5ui","detail":"当前版本暂不提供该标的行情数据"}
+HTTP/1.1 403 Forbidden
+content-type: application/problem+json; charset=utf-8
+cache-control: no-store
+=== 2026-11-04T20:45:08+08:00 default stack healthz (long-running instance; uptime_s is cumulative)
+rc=0
+{"status":"ok","service":"market-sense-api","version":"0.1.0","uptime_s":23923,"domains":["market"],"data_ready":true,"data_quality":"green","entitlement_degraded":false}
+finished_at: 2026-11-04T20:45:08+08:00
+HOLD_ID=62adab32-d78c-4a42-ab67-41805b2283ab
+RECOVERY_SECONDS=0
+RECOVERED=1
+=== 2026-11-04T20:45:08+08:00 done

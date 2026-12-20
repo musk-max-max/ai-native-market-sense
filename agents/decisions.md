@@ -2677,3 +2677,18 @@ Open objectives: ①H3 正式回签 f58 前端快照（A7 已发）②H3 回签�
 - **本地验证**：`bash -n` 全部 9 个脚本通过；shebang 分派后只有 `db-migrate.sh` 进 dash 分支；`python3 -m pytest services/ingest -q` → 258 passed；`python3 -c yaml.safe_load` 解析 ci.yml 通过（unit 步骤 = checkout → pnpm → setup-node → setup-python → pip → pnpm install → pnpm test → summary）；`actionlint` + shellcheck 0 findings；`prettier --check` 通过。
 - **提交**：`03b4af1 L226: CI 二根因修复（unit 缺 python 测试依赖 / iac 无条件 dash -n）`，已推送 origin/main。
 - **教训**：`pnpm -r test` 会跨语言递归（ingest 是 Python 包但有 package.json 壳），所以任何跑 `pnpm test` 的 job 都必须同时准备 Node 与 Python 工具链；同理，任何「对所有 .sh 跑同一个 shell 检查器」的门禁都该先按 shebang 分派。
+
+## L227 — iac 证据包 manifest 红：H5 签字 transcript 从未入仓（L0 亲跑，2026-12-21）
+
+- **触发**：commit 03b4af1（L226）推送后 run 50657634071 的失败面只剩 `iac` 一个 job，红在**第 20 步「证据包 manifest」**（L226 修的第 18 步 dash 已过）。
+- **根因**：`infra/evidence/evidence-manifest.json` 的 `artifacts` 里登记了两条 `tests/e2e/evidence/kd-ent-01-runtime-*/transcript.log`（sha256 `5ae1bdd439b6a8ba…` 24433 B / `4b3767ce66be31df…` 25324 B），但这两个文件**从未被 git 跟踪**——`git log --all -- tests/e2e/evidence/kd-ent-01-runtime-20261104T1237Z/transcript.log` 为空；根因是 `.gitignore:12` 的 `*.log` 把它们连同其它 30+ 个 e2e 运行 transcript 一起忽略了。
+  - 本机（文件还在磁盘上）`check-evidence-manifest.mjs` 通过，所以本地一直绿；干净 `git clone --depth 1`（/tmp/iac-fresh）上复现出：`✗ artifacts[14] .../kd-ent-01-runtime-20261104T1237Z/transcript.log: 文件不存在`、`✗ artifacts[17] .../kd-ent-01-runtime-v2-20261104T1243Z/transcript.log: 文件不存在`、`❌ 证据 manifest 校验失败（2 项）`。
+  - 这两个 transcript 是 H5 签字证据包（`PACKAGE.sha256` 里逐条列出，v2 README:77 声明 supersedes v1 tarball），内容经查无秘密（只有 `E2E_AUTH_TOKEN=dev-token` 这种 e2e 固定假 token 与 `APP_DB_*_PASSWORD 未设置` 提示），哈希与 PACKAGE.sha256 逐字节一致。
+- **修法（两条，都不放宽日志规则）**：
+  1. `.gitignore` 在 `*.log` 之后加两条**精确路径**例外：`!tests/e2e/evidence/kd-ent-01-runtime-20261104T1237Z/transcript.log`、`!tests/e2e/evidence/kd-ent-01-runtime-v2-20261104T1243Z/transcript.log`（注释说明它们是 manifest artifact）。其余 `*.log` 仍忽略。
+  2. `infra/ci/check-repo-hygiene.mjs` 的 `FORBIDDEN` 里「日志文件 `.log$`」保持不动，新增 `isManifestTranscript()`：**只有**同时满足「路径在 `tests/e2e/evidence/` 下」「路径登记在 `infra/evidence/evidence-manifest.json` 的 artifacts 里」「实算 sha256 == manifest 记录的 sha256」三条才放行，并打印 `✅ 证据 transcript 已登记且哈希一致`；否则照旧 `❌ 禁止提交 日志文件`。
+     - 为什么不是直接删 `.log` 规则：日志文件是泄漏面（运行输出常带 token/连接串），删规则等于对所有日志开闸。
+     - 为什么不是改文件名（如 `transcript.txt`）：`PACKAGE.sha256`、`README.md`、`build_kd_ent_runtime_readme.py`、`collect_f1_dom_evidence.py`、`build_f1_evidence_package.py` 都按 `transcript.log` 这个名字写/读（48 处引用），改名会破坏证据包的字节级可复现性——而 H5 证据包的核心约束就是「旧目录原字节冻结、不修改」。
+- **负例验证**（亲跑）：把其中一个 transcript 末尾追加一行 → `❌ 禁止提交 日志文件` + 失败 1 项；恢复原字节 → 通过。新建 `tests/e2e/zz2-probe.log` 并 `git add -f` → `❌ 禁止提交 日志文件：tests/e2e/zz2-probe.log`。说明例外不是按目录开闸，而是按「登记 + 哈希」逐文件绑定。
+- **复验**：`node infra/ci/check-repo-hygiene.mjs` → 通过（1351 个待提交文件，两条 transcript 显示「已登记且哈希一致」）；`node infra/ci/check-evidence-manifest.mjs` → 通过；`pnpm run ci:all` → 16 步全过；`pnpm run lint` EXIT=0；`prettier --check infra/ci/check-repo-hygiene.mjs` 通过。
+- **教训**：manifest / allowlist 这类「按路径登记 + 按哈希复算」的门禁，必须在**干净克隆**上跑一遍才算验证过——本机有磁盘残留文件，会掩盖「文件从未入仓」这一类缺口。同类问题（`._*`、`dist/`、`*.log`）都源于「本机存在、CI 不存在」。

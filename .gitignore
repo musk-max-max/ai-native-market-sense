@@ -10,6 +10,11 @@ coverage/
 # 苹果 AppleDouble 元数据（exFAT/HFS 外接盘上随每次写入再生，不是仓库内容）
 ._*
 *.log
+# 例外：H5 签字证据包里的 transcript 是 infra/evidence/evidence-manifest.json 的
+# artifacts 条目（check-evidence-manifest.mjs 复算 sha256），必须入仓；
+# 其余 *.log（运行产物、调试输出）仍然忽略。
+!tests/e2e/evidence/kd-ent-01-runtime-20261104T1237Z/transcript.log
+!tests/e2e/evidence/kd-ent-01-runtime-v2-20261104T1243Z/transcript.log
 .env
 .env.*
 !.env.example
