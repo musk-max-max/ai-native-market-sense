@@ -2692,3 +2692,20 @@ Open objectives: ①H3 正式回签 f58 前端快照（A7 已发）②H3 回签�
 - **负例验证**（亲跑）：把其中一个 transcript 末尾追加一行 → `❌ 禁止提交 日志文件` + 失败 1 项；恢复原字节 → 通过。新建 `tests/e2e/zz2-probe.log` 并 `git add -f` → `❌ 禁止提交 日志文件：tests/e2e/zz2-probe.log`。说明例外不是按目录开闸，而是按「登记 + 哈希」逐文件绑定。
 - **复验**：`node infra/ci/check-repo-hygiene.mjs` → 通过（1351 个待提交文件，两条 transcript 显示「已登记且哈希一致」）；`node infra/ci/check-evidence-manifest.mjs` → 通过；`pnpm run ci:all` → 16 步全过；`pnpm run lint` EXIT=0；`prettier --check infra/ci/check-repo-hygiene.mjs` 通过。
 - **教训**：manifest / allowlist 这类「按路径登记 + 按哈希复算」的门禁，必须在**干净克隆**上跑一遍才算验证过——本机有磁盘残留文件，会掩盖「文件从未入仓」这一类缺口。同类问题（`._*`、`dist/`、`*.log`）都源于「本机存在、CI 不存在」。
+## L228 — e2e 真栈失败的可诊断化：up.log trace + annotation（L0 亲跑，2026-12-21）
+
+**背景**：run 50658896491（head 522ea0c）首次全绿，唯一非绿 job = `e2e real stack`（`continue-on-error: true`，ci-gate 判 PARTIAL 不阻塞）。失败 step = 第 8 步 `bash tests/e2e/scripts/up.sh`，check-run annotation 只给出 `Process completed with exit code 2.`。
+
+**为什么不能直接查日志**：GitHub 仓库是 public，`GET /repos/.../actions/runs` 与 `/runs/<id>/jobs` 免 token 可读 conclusion，但 `/actions/jobs/<id>/logs` 403（`Must have admin rights to Repository`）、`/actions/artifacts/<id>/zip` 401（`Requires authentication`）、job 页面 HTML 里的 `logs/N` 链接 404。即 **annotation 是唯一免 token 的失败细节来源**。
+
+**退出码 2 的候选**（本机无 docker，无法本地复现）：`tests/e2e/scripts/up.sh:22`（未知参数）、`:46`（E2E_COMPOSE_OVERRIDE 指向的文件不存在）、`:122`（`exit "$SEED_RC"` 透传 seed 链退出码）；seed 链里的 `infra/db/bootstrap.sh` 与 `infra/scripts/db-migrate.sh` 的**用法错误也是 2**（`bootstrap.sh:37` usage、`:53` --env 非法；`db-migrate.sh:34` usage、`:49` --env 非法）。两者都在 `db-migrate` 服务的 `sh -c` 里以 `--env dev --dsn "$$DATABASE_URL"` 调用。
+
+**改动**（`.github/workflows/ci.yml` e2e job，两处）：
+1. 起真栈 step 改为 `set -o pipefail; bash -x tests/e2e/scripts/up.sh 2>&1 | tee tests/e2e/up.log` —— 完整 bash trace 落盘，`pipefail` 保证退出码仍是 up.sh 的真实退出码（不被 `tee` 的 0 覆盖）。
+2. 新增 step「失败时把 up.log 尾部发成 annotation + step summary」（`if: failure()`）：`tail -n 60` 进 `$GITHUB_STEP_SUMMARY`，`tail -n 10` 逐行发 `::error::`（annotation 上限 10 条）。`up.log` 加入 `e2e-artifacts` 上传路径。
+
+**为什么发 annotation 而不只靠 artifact**：artifact 下载要 token（本会话实测 401），annotation 走 REST `/check-runs/<id>/annotations` 免 token 可读 —— 这是本环境唯一能闭环「下次红在哪」的通道。
+
+**验证**：`python3 -c "yaml.safe_load"` 解析通过（e2e job 12 步）；actionlint 1.7.4 + shellcheck 0.10.0 → EXIT=0；`prettier --check .github/workflows/ci.yml` → 通过；annotation snippet 在本机用假 `up.log` 跑通（`::error::` 三行 + step summary 块）。
+
+**边界**：本次**不**取消 `continue-on-error`（要求「首次连续 3 次绿」）；也**不**猜 e2e 的根因 —— 等下一轮 run 的 annotation 给出真实失败行。

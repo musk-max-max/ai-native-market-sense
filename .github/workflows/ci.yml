@@ -424,11 +424,37 @@ jobs:
           cd tests/e2e
           pnpm exec playwright install --with-deps chromium
       - name: 起真栈（含 preflight；SKIP 不会失败）
-        run: bash tests/e2e/scripts/up.sh
+        # L228：失败要能诊断。CI 日志对非 admin 不可下载（403），artifact 里的 stack.log 只有
+        # 失败后才写、且只含 compose 服务日志，抓不到 seed 链/bash 层的退出码来源。
+        # 这里用 bash -x + tee 把完整 trace 落到 tests/e2e/up.log 并随 artifact 上传；
+        # pipefail 保证退出码仍是 up.sh 的真实退出码（不被 tee 覆盖）。
+        run: |
+          set -o pipefail
+          bash -x tests/e2e/scripts/up.sh 2>&1 | tee tests/e2e/up.log
       - name: 跑 P0 E2E（不注入 TUSHARE_TOKEN）
         run: |
           cd tests/e2e
           pnpm exec playwright test
+      - name: 失败时把 up.log 尾部发成 annotation + step summary
+        if: failure()
+        # L228：CI 原始日志与 artifact 下载都要 admin/token，但 check-run annotation 与
+        # step summary 免 token 可读（REST /check-runs/<id>/annotations、run 页面 HTML）。
+        # 因此把起栈失败的尾部直接发成 annotation（每步上限 10 条 error）。
+        run: |
+          if [ ! -f tests/e2e/up.log ]; then
+            echo "::error::tests/e2e/up.log 不存在 —— 起栈步骤未执行或未生成 trace"
+            exit 0
+          fi
+          {
+            echo '### 起栈失败：tests/e2e/up.log 尾部'
+            echo ''
+            echo '```'
+            tail -n 60 tests/e2e/up.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          tail -n 10 tests/e2e/up.log | sed -e 's/%/%25/g' -e 's/\r//g' | while IFS= read -r line; do
+            echo "::error::${line}"
+          done
       - name: 失败时转储栈日志
         if: failure()
         run: |
@@ -442,6 +468,7 @@ jobs:
             tests/e2e/.e2e-status.json
             tests/e2e/playwright-report/
             tests/e2e/test-results/
+            tests/e2e/up.log
             tests/e2e/stack.log
           if-no-files-found: warn
       - name: 关栈
