@@ -2814,3 +2814,10 @@ Open objectives: ①H3 正式回签 f58 前端快照（A7 已发）②H3 回签�
 - **修复**（up.sh L233 自证段）：加 ④`HostConfig.PortBindings` ⑤`docker info`（iptables/rootless/bridge）⑥容器网络 IPAM（app-net 是否真分配地址）。函数 `diag_port_bind` 定义**前移**到轮询块前（bash 逐行执行——原定义在 `exit 2` 之后，调用时未定义=静默失败，诊断白写）。
 - **本地验证**：up.sh -n OK。
 - **待续**：本轮（L238）证据若显示 HostConfig.PortBindings 空/iptables false，则根因在 runner dockerd 配置，非 repo——需在 CI 里改为不依赖宿主发布端口的连通策略（如容器网络内直连，或起栈后从容器 exec 打探针），或修 runner dockerd（无权）。若 HostConfig 有绑定但 NetworkSettings 空，则是 daemon bridge 建立失败。
+
+## L239 — 新证据优先入 annotation 上限（L0 亲跑，2026-12-29）
+
+- **L238 实测**（run 52344173076）：① config 端口齐（api/web/replay merged 后 ports 全在）② `NetworkSettings.Ports` = {} ③ compose ps PORTS 空——**①②③ 已两轮定论**；但本轮新增的 ④HostConfig.PortBindings / ⑤dockerd 配置 / ⑥IPAM **没进 annotations**（被 ①②③ 挤掉，每步 10 条上限）。
+- **修复**（up.sh L233 自证段）：只保留 `err()` 定义 + 一次 `diag_port_bind` 调用（内部 ④⑤⑥ 在最前，①⑦ 回显在后）；删冗余 inline 块（L238 加的 ④⑤⑥ inline + 函数重复）。
+- **关键结论前置**：④HostConfig.PortBindings 若**空** → daemon 没收到发布规格（compose 传给 daemon 的 create 参数丢了 ports）→ 更可能是 compose/docker 交互问题；若**有绑定但 NetworkSettings 空** → daemon 收到了、bridge 建立失败（iptables/NAT 或 IPAM 问题）→ 网络层问题。本轮证据将最终定因。
+- **本地验证**：up.sh -n OK。
