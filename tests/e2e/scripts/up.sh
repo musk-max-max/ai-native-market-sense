@@ -111,6 +111,30 @@ fi
 echo "==> 启动 api / web"
 "${COMPOSE[@]}" up -d --wait "${BUILD[@]}" api web
 
+# L232：`up -d --wait` 在本 runner 上不等健康就返回（L231 实测：preflight 立跑拿到
+# Connection refused 报 ENV_STACK_DOWN，但 30s 后 step11 转储时 api/web 全部 healthy
+# ——纯竞态，非崩溃）。改为对宿主可达端点做显式健康轮询，确定性等待。
+echo "==> 等待 api/web 就绪（health 轮询，最多 90s）"
+WAIT_OK=0
+WEB_HTTP=000
+API_HTTP=000
+for _ in $(seq 1 30); do
+  WEB_HTTP=$(curl -s -o /dev/null -w "%{http_code}" --max-time 3 "${E2E_WEB_URL:-http://127.0.0.1:3000}/healthz" || echo 000)
+  API_HTTP=$(curl -s -o /dev/null -w "%{http_code}" --max-time 3 "${E2E_API_URL:-http://127.0.0.1:8081}/healthz" || echo 000)
+  if [ "$WEB_HTTP" = "200" ] && [ "$API_HTTP" = "200" ]; then
+    WAIT_OK=1
+    echo "  api/web 就绪（web=$WEB_HTTP api=$API_HTTP）"
+    break
+  fi
+  echo "  ...等待中 web=$WEB_HTTP api=$API_HTTP"
+  sleep 3
+done
+if [ "$WAIT_OK" != "1" ]; then
+  echo "ERROR: api/web 90s 内未就绪（web=$WEB_HTTP api=$API_HTTP）—— 基础设施失败，不是用例失败。" >&2
+  echo "       排查：docker compose ps；api/web 容器日志；端口映射。" >&2
+  exit 2
+fi
+
 echo "==> preflight"
 set +e
 python3 scripts/preflight.py
