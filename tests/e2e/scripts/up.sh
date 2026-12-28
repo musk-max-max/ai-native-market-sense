@@ -133,22 +133,25 @@ if [ "$WAIT_OK" != "1" ]; then
   echo "ERROR: api/web 90s 内未就绪（web=$WEB_HTTP api=$API_HTTP）—— 基础设施失败，不是用例失败。" >&2
   echo "       排查：docker compose ps；api/web 容器日志；端口映射。" >&2
   # L233：把「宿主为何不可达」自证（免 admin 可读）——端口映射 + 容器内自连 + 宿主侧 ss。
+  # L236：诊断直接以 ::error:: 发到 step8 自身 annotation（step10 的 emit 会因 check-run
+  # annotation 上限/被 step11 容器 dump 挤掉而不可见——L234/L235 两轮实测均如此）。
+  # 每行 ::error:: 都会被 GitHub 捕获为 step8 的 annotation，不依赖 step10/step11。
   echo "--- L233 宿主↔容器连通性诊断 ---"
-  echo "== 端口映射（compose ps ports）=="
-  "${COMPOSE[@]}" ps --format '{{.Name}} {{.Ports}}' 2>/dev/null || true
-  echo "== 容器内自连（api 容器自己打自己 /healthz）=="
-  "${COMPOSE[@]}" exec -T api node -e "fetch('http://127.0.0.1:8080/healthz').then(r=>{console.log('api self healthz',r.status);process.exit(r.ok?0:1)}).catch(e=>{console.log('api self FAIL',e.message);process.exit(1)})" 2>&1 || true
-  "${COMPOSE[@]}" exec -T web node -e "fetch('http://127.0.0.1:3000/healthz').then(r=>{console.log('web self healthz',r.status);process.exit(r.ok?0:1)}).catch(e=>{console.log('web self FAIL',e.message);process.exit(1)})" 2>&1 || true
-  echo "== 宿主侧端口监听（ss/重试 nc）=="
-  (ss -ltnp 2>/dev/null | grep -E ':3000|:8081' || true)
-  echo "== 宿主→容器 直连测试（3 秒超时，重试一次）=="
-  for i in 1 2; do
-    echo "-- 第 ${i} 次：web /healthz --"
-    curl -sv --max-time 3 "${E2E_WEB_URL:-http://127.0.0.1:3000}/healthz" 2>&1 | tail -5 || true
-    echo "-- 第 ${i} 次：api /healthz --"
-    curl -sv --max-time 3 "${E2E_API_URL:-http://127.0.0.1:8081}/healthz" 2>&1 | tail -5 || true
-    sleep 1
-  done
+  err() { sed -e 's/%/%25/g' -e 's/\r//g' | while IFS= read -r line; do [ -n "$line" ] && echo "::error::${line}"; done; }
+  {
+    echo "== 端口映射（compose ps ports）=="
+    "${COMPOSE[@]}" ps --format '{{.Name}} {{.Ports}}' 2>/dev/null || true
+    echo "== 容器内自连（api/web 打自己 /healthz）=="
+    "${COMPOSE[@]}" exec -T api node -e "fetch('http://127.0.0.1:8080/healthz').then(r=>{console.log('api self healthz',r.status);process.exit(r.ok?0:1)}).catch(e=>{console.log('api self FAIL',e.message);process.exit(1)})" 2>&1 || true
+    "${COMPOSE[@]}" exec -T web node -e "fetch('http://127.0.0.1:3000/healthz').then(r=>{console.log('web self healthz',r.status);process.exit(r.ok?0:1)}).catch(e=>{console.log('web self FAIL',e.message);process.exit(1)})" 2>&1 || true
+    echo "== 宿主侧端口监听（ss）=="
+    (ss -ltnp 2>/dev/null | grep -E ':3000|:8081' || echo "ss: 3000/8081 无监听") 
+    echo "== 宿主→容器 直连（curl -v，一次）=="
+    echo "-- web /healthz --"
+    curl -sv --max-time 3 "${E2E_WEB_URL:-http://127.0.0.1:3000}/healthz" 2>&1 | tail -4 || true
+    echo "-- api /healthz --"
+    curl -sv --max-time 3 "${E2E_API_URL:-http://127.0.0.1:8081}/healthz" 2>&1 | tail -4 || true
+  } | err
   echo "--- L233 诊断结束 ---"
   exit 2
 fi
