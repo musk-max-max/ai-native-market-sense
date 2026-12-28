@@ -2730,3 +2730,16 @@ Open objectives: ①H3 正式回签 f58 前端快照（A7 已发）②H3 回签�
 - **本地验证**：`python3 tests/e2e/scripts/validate_compose.py` → **84/84 项通过**；`python3 -m pytest services/ingest/tests/test_transport.py` → 全绿（SEC-007/008/009 三组语义零回归）。
 - **边界**：本次**不能**本地跑真栈验证（本机无 docker）。`up.sh` 第 8 步是否真转绿，要等下一轮 CI run 的 annotation——L228 的可诊断化通道已就位，若仍红会给出新的失败行，而不是 `exit code 2` 的黑盒。`continue-on-error` 暂不取消，待「连续 3 次绿」达成。
 - **教训**：「把 host 加进白名单」≠「放行」；SEC-008 的 `is_local AND allow` 双条件，任何一端漏配都会 fail-closed。白名单类修复必须在**能真的 up 起栈**的环境复验，而不是只跑静态校验。
+
+## L230 — step9 黑盒 crash 可诊断化：playwright 失败自证 annotation（L0 亲跑，2026-12-28）
+
+- **L229 之后的下一个失败点**：CI run 52316905207（head 5525dfd）真栈 step8 **转绿**（ALLOW_INSECURE 生效，ingress seed 过了），失败前移到 step9「跑 P0 E2E」——**1 秒即 exit 1**（started 14:39:56 → finished 14:39:57）。
+- **根因（双层的第二层）**：step9 与 step8 同源——**黑盒**。CI 原始日志与 artifact 下载都要 admin/token（L228 已记录），而 L228 只给 step8（起栈）开了 annotation 通道；step9 的 playwright 输出无人落盘、无人自证，真因只存在于 admin-only 日志。
+  - 且 step10（up.log 诊断）在 step9 失败时**无 up.log 可读** → `[ ! -f ]` 分支 `exit 1` → 它**自己**再产生一条与真因无关的 failure。L229 实测：step9 与 step10 **同时红**，step10 的失败把视线引向「up.log 诊断失败」，反而**掩盖**真因。
+- **修复**（1 文件 +26/−2，不改任何测试/产品代码）：
+  1. **step9 自证**：`set +e` + `tee tests/e2e/e2e.log`（已 cd 进 tests/e2e，用相对路径，避免落进 tests/e2e/tests/e2e/）落盘 playwright 完整输出；失败时 emit 成 annotation（上限 10 条）：`playwright exit=${rc}`、preflight `decision=`/`reasons=`（`.e2e-status.json` 存在与否区分「preflight 崩 vs 用例失败」）、e2e.log 前 8 条 `Error/error:/✘/failed/Timeout/throw/E2E_AUTH_AUTOSEED/preflight FAIL/STATUS_FILE_MISSING` 行。`pipefail` 取真实退出码，emit 失败不吞真因。
+  2. **step10 不再制造假 failure**：无 `tests/e2e/up.log` 时 `::notice` + `exit 0`（诊断责任移交 step9 自身）。
+  3. artifact 增补 `tests/e2e/e2e.log`。
+- **本地验证**：YAML 可解析（`yaml.safe_load`）；e2e job 步骤结构核对无错位（step 顺序 0-11，step7=跑 P0 E2E、step8=up.log 诊断、step10=转储栈日志）。
+- **边界**：仍不能本地跑真栈（本机无 docker）。step9 的真因（是 global-setup `ensureAuthToken` 的 seed 失败、preflight FAIL、还是某用例超时）要等下一轮 CI annotation 分晓——本提交只是把「黑盒」变「可诊断」，**不猜根因**（L229 教训：白名单类修复必须能真的 up 复验）。
+- **教训（延续 L228/L229）**：诊断通道必须跟着**失败点**走，不能只覆盖第一层。任何「失败时才跑」的诊断步骤，自身失败会制造第二条无关 failure 掩盖真因——诊断步骤必须 **fail-open**（无输入时安静返回 0）。
