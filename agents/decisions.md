@@ -2798,3 +2798,11 @@ Open objectives: ①H3 正式回签 f58 前端快照（A7 已发）②H3 回签�
 - **修复**（up.sh）：把 `::error::` 直发从 step10 移到 **up.sh（step8 自身）**——L233 段每行经 `err()`（`sed %-escape` + 空行过滤）输出 `::error::`，GitHub 捕获为 **step8 的 annotation**，不依赖 step10/step11，且 step8 是真正失败的步骤。删掉 step10 对 L233 段的 awk 提取（冗余）。
 - **本地验证**：up.sh -n OK。
 - **教训（延续 L234）**：annotation 捕获发生在**产生它的步骤**，跨步骤转发（step8 写 up.log → step10 读再 emit）不可靠——check-run annotation 是 job 级上限，后跑的步骤（step11）会把先跑的（step10）挤掉。诊断必须由**失败步骤自身**直接 emit，不能经中间步骤转发。
+
+## L237 — 端口发布三候选根因证据化 + step10 诊断全 fail-open（L0 亲跑，2026-12-29）
+
+- **L236 实测铁证**（run 52338514706, annotations step8 已能带出 L233 段——L236 的「emit 移回 step8」修复生效）：容器内自连**全 200**（api 打 127.0.0.1:8080/healthz 200、web 打 127.0.0.1:3000/healthz 200），但 `{{.Name}} {{.Ports}}` 对**所有**容器（含 tushare-replay 的 18081）PORTS 列都是**空**，`compose ps` 默认格式 PORTS 列同样空——**发布端口根本没建出来**，宿主 3000/8081 不可达是必然，非竞态、非容器内崩溃。
+- **三种候选根因**，须靠数据区分，不可用理论猜：①compose config merged 后丢了 ports（**repo** 问题）②docker 实际没发布（**daemon** 问题）③bridge/iptables 断（**网络**问题）。
+- **修复**（up.sh L233 自证段）：按证据优先重排并压进每步 10 条 annotation 上限——①`compose config` 输出 api/web/replay 的 ports/network_mode/networks（merged 后，Python yaml 解析）②`docker inspect NetworkSettings.Ports`（实际绑定）③`compose ps ports`（docker 视角）。去掉已三次定论的自连/直连/ss 噪声（自连 200 无需再证）。step10 诊断改**全 fail-open**（run 体整体 `|| true`）：纯诊断步自身永不 exit 1（L236 实测：本步红但 emit 零输出，pipefail 把内部小败抬成 step failure，却一个诊断字节都没发，反而多一条无关 failure）。
+- **本地验证**：up.sh -n OK、ci.yml YAML OK。
+- **教训（延续 L236）**：annotation 是 step 级 10 条上限，不是 job 级——但**诊断步自身**（step10）的 emit 内容仍可能因本步内部 pipefail 小败而一个都不发；诊断步必须 fail-open（`|| true` 包体），且失败证据应由**真失败步骤**（step8）直接 emit。
