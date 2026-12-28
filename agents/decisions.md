@@ -2775,3 +2775,10 @@ Open objectives: ①H3 正式回签 f58 前端快照（A7 已发）②H3 回签�
 - **修复**（up.sh +18 行）：轮询超时后自证段——①`compose ps --format '{{.Name}} {{.Ports}}'`（端口映射）；②`compose exec api/web node -e fetch('http://127.0.0.1:PORT/healthz')`（容器内自连，区分「服务没监听」vs「宿主不可达」）；③宿主 `ss -ltnp | grep :3000/:8081`（宿主侧监听）；④宿主→容器 `curl -sv --max-time 3` 两次（失败详情）。
 - **边界**：仍无 docker 本地复验；真因（端口映射失效 vs internal 网络 vs 发布地址绑定差异）下一轮 annotation 分晓。**不猜**（延续 L229 教训：网络/白名单类修复必须能真的 up 复验）。
 - **教训**：容器内部 healthy ≠ 宿主可达。`docker compose ps` 的 healthy 状态证明的是容器内进程活，**不是** published port 的可达性——两者之间隔着 port mapping + 网络栈回程，任何一环都可让宿主 000 而容器全绿。
+
+## L234 — step10 优先发 L233 连通性自证段（L0 亲跑，2026-12-29）
+
+- **L233 实测**（run 52331482451，head adc9d8b，job 161851809445）：step11 容器 dump 占满 step11 的 10 条 annotation 上限；step10 的 emit 块把「进度+首个 ERROR+尾部」发出，但 up.log 里的 **L233 连通性自证段一个字符都没出来**——最有信息量的块（端口映射/容器自连/宿主监听/直连测试）被挤掉。step8 exit 7（curl 失败码）说明 curl 已执行但连接失败，证据就在 L233 段里，却没发出来。
+- **修复**（ci.yml step10 emit 块 +5/−1）：把 L233 段放最前——`awk '/--- L233 宿主↔容器连通性诊断 ---/{f=1} /--- L233 诊断结束 ---/{f=0} f'` 提取，`grep -av '^+ '` 去 bash trace 噪声，`head -n 40`。
+- **本地验证**：YAML OK。
+- **教训（延续 L230）**：annotation 每步上限 10 条是**硬**上限；失败步骤的**自证段**必须优先于通用摘要（进度/首个 ERROR），否则自证段被挤掉，等于没加诊断。
