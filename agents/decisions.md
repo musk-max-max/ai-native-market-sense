@@ -2821,3 +2821,15 @@ Open objectives: ①H3 正式回签 f58 前端快照（A7 已发）②H3 回签�
 - **修复**（up.sh L233 自证段）：只保留 `err()` 定义 + 一次 `diag_port_bind` 调用（内部 ④⑤⑥ 在最前，①⑦ 回显在后）；删冗余 inline 块（L238 加的 ④⑤⑥ inline + 函数重复）。
 - **关键结论前置**：④HostConfig.PortBindings 若**空** → daemon 没收到发布规格（compose 传给 daemon 的 create 参数丢了 ports）→ 更可能是 compose/docker 交互问题；若**有绑定但 NetworkSettings 空** → daemon 收到了、bridge 建立失败（iptables/NAT 或 IPAM 问题）→ 网络层问题。本轮证据将最终定因。
 - **本地验证**：up.sh -n OK。
+
+## L240 — 探针改在 app-net 网络内跑（L0 亲跑，2026-12-29）
+
+- **根因定论**（L237–L239 三轮实测 + docker docs 权威）：`app-net internal=true` 使网络「**没有到宿主网络接口的连接**」，宿主端口发布恒 no-op（`HostConfig.PortBindings` 有规格、`NetworkSettings.Ports={}`、`compose ps` PORTS 空、容器内自连 200）。**宿主 curl/playwright 永远不可达 api/web** —— 旧 up.sh 轮询必超时、旧 CI step9（宿主 playwright）必 Connection refused。这是 e2e 设计**内部矛盾**（internal 网络 + 宿主探针并存），不是 repo 实现缺陷。
+- **修复**（保持 `internal=true`，红线「无外网出口」不变）：
+  1. `up.sh` 就绪验证改**网络内** `compose exec` 探针（api/web 容器内打自己 `127.0.0.1` 端口），不经宿主端口发布；失败分支直发 `::error::` 到 step8 自身 annotation（L236 教训：annotation 捕获在产生它的步骤）。
+  2. 新增 `e2e-runner` 服务（`mcr.microsoft.com/playwright v1.64.1-noble` + psql），挂 `app-net`；`run_e2e.sh` 在容器内跑 preflight + playwright，按服务名访问 `web:3000/api:8080/tushare-replay:18080`。node_modules 容器内生成（宿主是 macOS 二进制）。
+  3. `validate_compose.py`：删「必须有宿主发布端口」断言（与 internal 网络矛盾），改为「api/web/replay/e2e-runner 均挂 app-net + e2e-runner 不发布端口」。83/83 通过。
+  4. CI step9：宿主 playwright → `docker compose run --rm e2e-runner`。
+- **本地验证**：up.sh -n OK（docker 缺失路径 exit 1 正确）；validate_compose 83/83；ci.yml YAML OK。
+- **红线不变**：`internal=true` 仍禁出网，ingress 数据面在栈内 replay，结构上不可能打到真实 tushare。e2e-runner 与 api/web 同网络但**无宿主端口、无出网**（internal），探针只在网络内。
+- **待续**：本轮（L240）CI 跑若 step8 绿 + step9 绿 = 根治成功；若仍红，annotation 将给出网络内 exec 探针结果（api/web 自连）与 e2e-runner 日志。
