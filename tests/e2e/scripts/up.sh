@@ -167,25 +167,9 @@ if [ "$WAIT_OK" != "1" ]; then
   # （daemon 问题）③bridge/iptables 断（网络问题）。因此只发这三组证据，去掉已证三次的
   # 自连/直连/ss 噪声（自连 200 已定论，无需再证）。
   err() { sed -e 's/%/%25/g' -e 's/\r//g' | while IFS= read -r line; do [ -n "$line" ] && echo "::error::${line}"; done; }
-  {
-    echo "== ① compose config 端口（api/web/replay，merged 后）=="
-    "${COMPOSE[@]}" config 2>/dev/null | python3 -c "
-import sys,yaml
-d=yaml.safe_load(sys.stdin)
-for s in ('api','web','tushare-replay'):
-    svc=(d.get('services') or {}).get(s,{})
-    print(f\"{s}: ports={svc.get('ports')} network_mode={svc.get('network_mode')} networks={svc.get('networks')}\")
-" 2>/dev/null || true
-    echo "== ② 实际端口绑定（inspect NetworkSettings.Ports）=="
-    for c in api web; do
-      "${COMPOSE[@]}" ps -q "$c" 2>/dev/null | while IFS= read -r cid; do
-        [ -n "$cid" ] && docker inspect "$cid" --format "{{.Name}} {{json .NetworkSettings.Ports}}" 2>/dev/null || true
-      done || true
-    done
-    echo "== ③ compose ps ports（docker 视角）=="
-    "${COMPOSE[@]}" ps --format '{{.Name}} {{.Ports}}' 2>/dev/null | grep -E 'api|web|replay' || true
-  } | err
-  # L238：daemon 侧证据（HostConfig.PortBindings / dockerd 配置 / 容器网络 IPAM）
+  # L239：①②③（config 端口齐 / NetworkSettings.Ports={} / compose ps 空）已在 L237+L238
+  # 两轮定论，本轮到**新证据**，由 diag_port_bind 发出（④HostConfig.PortBindings ⑤dockerd 配置
+  # ⑥容器网络 IPAM），顺序保证进每步 10 条 annotation 上限（L238 实测 ④⑤⑥ 被 ①②③ 挤掉）。
   diag_port_bind
   echo "--- L233 诊断结束 ---"
   exit 2
