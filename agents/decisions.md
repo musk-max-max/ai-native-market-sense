@@ -2782,3 +2782,12 @@ Open objectives: ①H3 正式回签 f58 前端快照（A7 已发）②H3 回签�
 - **修复**（ci.yml step10 emit 块 +5/−1）：把 L233 段放最前——`awk '/--- L233 宿主↔容器连通性诊断 ---/{f=1} /--- L233 诊断结束 ---/{f=0} f'` 提取，`grep -av '^+ '` 去 bash trace 噪声，`head -n 40`。
 - **本地验证**：YAML OK。
 - **教训（延续 L230）**：annotation 每步上限 10 条是**硬**上限；失败步骤的**自证段**必须优先于通用摘要（进度/首个 ERROR），否则自证段被挤掉，等于没加诊断。
+
+## L235 — L233 自证段被 set -e 掐断：curl 直连失败即杀 up.sh；step10 管道 fail-open（L0 亲跑，2026-12-29）
+
+- **L234 实测**（run 52333717850，head 5e11f33，job 161859367252）：step8 exit 7（curl `CURLE_COULDNT_CONNECT`），L233 自证段仍**未**出 annotation。两处：
+  1. **up.sh L233 段**：`curl -sv ... | tail -5` 无 `|| true`——`set -e` 下直连失败（curl exit 7）即中断 up.sh，比 `exit 2` 还早，自证段没跑完（端口映射/容器自连都跑了，直连测试段断了）。
+  2. **step10 失败步骤输出管道**：`grep -a -n '^==> seed 第' | ... | while` 在无匹配时 grep exit 1 → pipefail 令 step10 自身 exit 1 → 后面 `--- 尾部 ---` 不执行 → emit 空（L234 的 emit 全被吞）。
+- **修复**：①up.sh 直连 curl 加 `|| true`；②step10 管道整体 fail-open（`(grep ... || true) | while ... [ -n ] && ... || true; done || true`），保证 emit 总能到尾部。
+- **本地验证**：YAML OK、up.sh -n OK。
+- **教训（延续 L231）**：诊断代码自身也必须 fail-open——`set -e` + 无 `|| true` 的 curl 会**杀死正在诊断的脚本**，把「诊断失败」伪装成「被诊断对象失败」；诊断段的每一条命令都要独立 fail-open，且管道（pipefail 下）每一段都要 `|| true`。
