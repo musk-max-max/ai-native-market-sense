@@ -2833,3 +2833,15 @@ Open objectives: ①H3 正式回签 f58 前端快照（A7 已发）②H3 回签�
 - **本地验证**：up.sh -n OK（docker 缺失路径 exit 1 正确）；validate_compose 83/83；ci.yml YAML OK。
 - **红线不变**：`internal=true` 仍禁出网，ingress 数据面在栈内 replay，结构上不可能打到真实 tushare。e2e-runner 与 api/web 同网络但**无宿主端口、无出网**（internal），探针只在网络内。
 - **待续**：本轮（L240）CI 跑若 step8 绿 + step9 绿 = 根治成功；若仍红，annotation 将给出网络内 exec 探针结果（api/web 自连）与 e2e-runner 日志。
+
+## L241 — AI 卡 G2 状态更正 + 闭环节点（L0 亲跑，2026-12-29）
+
+- **触发**：L240 推送后核对 goal 状态与 P0/P1 在途，发现 `docs/release/S0-STATUS.md` §6（2026-12-18）仍列 G2「工程证据仍缺」，与 `docs/compliance/signoff-2026-11-17.md`（L199，2026-11-17，15 项 approved）矛盾。
+- **亲验证据链**（全部本会话 read/grep 实测）：
+  - AI-1：`services/ai/src/routes/analyses.ts` POST/GET/SSE 三路由已实现并接线（`services/api/src/domains.ts:17` domainPlugins 含 aiPlugin）；`ai1-evidence-2026-11-06.md` 42/42 + `ai1-http-evidence-2026-11-06.json` all_passed=true（21 checks 全 True）+ `ai1-sse-evidence-2026-11-06.json` all_passed=true（32 checks 全 True）；`services/ai/test/evidence-ai1.ts` HTTP 层闭环脚本（进程内真栈 + audit 落行 + request_id/analysis_id/hash 三向闭环 + 幂等重放 + 越权 404）。
+  - AI-2：`web/h5/src/lib/testids.ts:46` aiAsOf='ai-as-of' 已注册；`AiTextSlot.tsx` isValidAsOf fail-closed（空串/不可解析→「待接入」占位，不渲染 badge/免责/块内 as-of）；`AiInterpretation.tsx` aiContent prop 按段注入 + content??null 守卫；`App.tsx:65` route.name==='ai'→AiHomePage（8 条路由）；`AiCardFixturePage.tsx` /dev/ai-card 采证路由。
+  - AI-3：`tokens.css:45` --fs-caption:13px（九选择器全部 ≥13px）；`AiGeneratedBadge.tsx` label/disclaimer 必填无关闭开关；`ai23-evidence-2026-11-06.md` 11 用例（computed-style 浅+深 24 节点×2 主题全达标、复制/导出零入口反向证据、AI3-1 绿）；`ai23-visual-computed-2026-11-06.json` 87637B。
+  - 签发：`docs/compliance/signoff-2026-11-17.md` §1/2/3 AI-1/AI-2/AI-3 = approved + signed_by=Mask (001) + signed_at=2026-11-17（owner m07606/m07611 授权 L0 代填，责任链→owner）。
+- **处置**（4 文件更正 + 提交 999bde3 + 推送）：S0-STATUS §6 G2 行→「已闭环（2026-11-17）」+ 更正说明；go-live-blockers G2 三卡 OPEN→CLOSED + 证据锚 commit sha；copy-export-scan AI-1/2/3 OPEN→CLOSED；AI-CARD-CLOSURE-TRACKER 状态行 CLOSED + 顶部 go-live 卡点说明。
+- **结论**：G2（AI-1/2/3）= **CLOSED**（工程侧 11-06/11-07 已全绿，11-17 签发）。go-live 卡点剩余 **G1（tushare 授权三件 0/3）+ G3（F1 二选一）**，均属 owner 专属（L224 硬边界 §1/§2 保留）。
+- **边界**：L0 未代签任何签发；本更正只是把「已签」事实同步到三份状态文档（签发本身是 L199 owner 授权链记录）。owner 专属 G1/G3 不越权。
