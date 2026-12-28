@@ -2743,3 +2743,18 @@ Open objectives: ①H3 正式回签 f58 前端快照（A7 已发）②H3 回签�
 - **本地验证**：YAML 可解析（`yaml.safe_load`）；e2e job 步骤结构核对无错位（step 顺序 0-11，step7=跑 P0 E2E、step8=up.log 诊断、step10=转储栈日志）。
 - **边界**：仍不能本地跑真栈（本机无 docker）。step9 的真因（是 global-setup `ensureAuthToken` 的 seed 失败、preflight FAIL、还是某用例超时）要等下一轮 CI annotation 分晓——本提交只是把「黑盒」变「可诊断」，**不猜根因**（L229 教训：白名单类修复必须能真的 up 复验）。
 - **教训（延续 L228/L229）**：诊断通道必须跟着**失败点**走，不能只覆盖第一层。任何「失败时才跑」的诊断步骤，自身失败会制造第二条无关 failure 掩盖真因——诊断步骤必须 **fail-open**（无输入时安静返回 0）。
+
+## L231 — 栈 DOWN 三层掩蔽根因落定：preflight 先于 auth、ENV_STACK_DOWN 令 up.sh 非零（L0 亲跑，2026-12-28）
+
+- **L230 自诊断揭示真因**（run 52322565003，head 100a1f7）：step9 的 `Connection refused on 127.0.0.1:3000` 与 `preflight decision=SKIP reasons=['ENV_STACK_DOWN: 真栈未就绪（需 docker compose up）']` 是**同一件事**：栈从宿主机不可达。
+- **三层掩蔽链**（每一层都让真因更隐蔽）：
+  1. **up.sh 把 preflight SKIP 当 WARN**：`PREFLIGHT_RC=78` 只打 WARN 不 exit → step8 绿（`up.sh` exit 0），stack-down 被当成「数据/实现未就绪」的常规 SKIP。
+  2. **global-setup 的 autoseed 在 preflight 之前崩**：`ensureAuthToken()` 先跑，栈 DOWN 时 register/login 直接 `Connection refused` → global-setup throw → playwright exit 1，真因（栈没起来）被误报成「seed 失败」。
+  3. **step10 在 step9 失败时无 up.log 可读** → 自身 exit 1（L230 已修，fail-open）。
+- **修复**（3 文件 +33/−2）：
+  1. `global-setup.js`：preflight **先**于 ensureAuthToken 跑；仅 `decision=READY` 才 autoseed auth；SKIP/FAIL 交给 `guard()`（SKIP=环境未就绪应 skip，不硬崩）。**不**再把栈 DOWN 误报成 seed 失败。
+  2. `up.sh`：preflight SKIP 且 `.e2e-status.json` 含 `ENV_STACK_DOWN` → **exit 2**（基础设施失败，不是用例失败）。step8 即可红，不再等 step9。
+  3. `ci.yml` step11：失败时 `docker compose ps --all` + `api`/`web` 日志尾部 + 容器状态 → annotation（免 admin 可读），下次 run 直接可见「为什么 api/web 没起来」。
+- **本地验证**：YAML OK、`up.sh -n` OK、`global-setup.js --check` OK。仍无 docker 本地复验（本机无 docker）。
+- **边界**：栈 DOWN 的**根因**（api/web 为何起不来）尚未落定——上一轮 step8 转绿说明 seed 链过了，api/web 是在 preflight 时（或其后）退出。本提交让**根因可见**（容器状态自证），不猜；等下一轮 CI annotation。
+- **教训（三层）**：诊断链必须逐层 fail-open；「SKIP」不是「通过」也不是「失败」——ENV_STACK_DOWN 这类**基础设施**SKIP 必须显式升级为失败，不能与「数据未就绪」混为一种 WARN。
