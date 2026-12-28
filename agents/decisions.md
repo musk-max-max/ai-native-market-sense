@@ -2791,3 +2791,10 @@ Open objectives: ①H3 正式回签 f58 前端快照（A7 已发）②H3 回签�
 - **修复**：①up.sh 直连 curl 加 `|| true`；②step10 管道整体 fail-open（`(grep ... || true) | while ... [ -n ] && ... || true; done || true`），保证 emit 总能到尾部。
 - **本地验证**：YAML OK、up.sh -n OK。
 - **教训（延续 L231）**：诊断代码自身也必须 fail-open——`set -e` + 无 `|| true` 的 curl 会**杀死正在诊断的脚本**，把「诊断失败」伪装成「被诊断对象失败」；诊断段的每一条命令都要独立 fail-open，且管道（pipefail 下）每一段都要 `|| true`。
+
+## L236 — 连通性自证改由 step8 自身 annotation 直发（L0 亲跑，2026-12-29）
+
+- **L234/L235 两轮实测**（run 52333717850/52335935405）：step10 的 emit 内容（L233 连通性自证段）**始终没出现**在 check-runs annotations 里——只有 `Process completed exit 1`。原因：annotation 上限是 **job 级**（step11 的容器 dump 占满），step10 的 `::error::` 被截断/挤掉。L235 修了 step10 管道 fail-open，但 emit 内容仍不可见。
+- **修复**（up.sh）：把 `::error::` 直发从 step10 移到 **up.sh（step8 自身）**——L233 段每行经 `err()`（`sed %-escape` + 空行过滤）输出 `::error::`，GitHub 捕获为 **step8 的 annotation**，不依赖 step10/step11，且 step8 是真正失败的步骤。删掉 step10 对 L233 段的 awk 提取（冗余）。
+- **本地验证**：up.sh -n OK。
+- **教训（延续 L234）**：annotation 捕获发生在**产生它的步骤**，跨步骤转发（step8 写 up.log → step10 读再 emit）不可靠——check-run annotation 是 job 级上限，后跑的步骤（step11）会把先跑的（step10）挤掉。诊断必须由**失败步骤自身**直接 emit，不能经中间步骤转发。
