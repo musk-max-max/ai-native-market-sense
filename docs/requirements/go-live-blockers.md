@@ -26,13 +26,13 @@
 
 ### G2 C 端 AI 展示卡 AI-1 / AI-2 / AI-3 签发（责任人 H3，task-11）
 
-现状：**三项均未签**（L131 Open ④：「C 端 AI 展示卡 AI-1/2/3 仍 H3 未签，签认不构成 C 端展示放行」；`docs/release/copy-export-scan.md:34-36` 均 OPEN）。
+**2026-12-29 更正**：三项均已于 2026-11-17 签发关闭（`docs/compliance/signoff-2026-11-17.md` 第 1/2/3 项 status=approved + signed_by=Mask (001)，owner m07606/m07611 授权 L0 代填；证据锚 AI-1 HTTP 16/16 + SSE 32/32 + ai tests 42 pass + request-id 契约材料 @c894452；AI-2/3 computed-style PASS 19/19 @7f37a8e + 视觉 verdict PASS 19/19 @19b94a4 + 13px 修复 @9562a04 + A6 渲染路径 @a4b5659 + fixture absent-state @7012b4f）。下方「三项均未签」表述为 2026-11-06 快照，已过时。
 
-| 卡 | 要求（摘要） | 现状 | 关闭条件 | 责任 |
+| 卡 | 要求（摘要） | 现状（2026-12-29 复核） | 关闭条件 | 责任 |
 | --- | --- | --- | --- | --- |
-| AI-1 | 响应带 `meta.ai.generated=true` + `content_version`/模型标识；服务端生成/展示留痕（模型、版本、时间、输入口径版本）≥3 年 | OPEN | 实现 + 留痕样本 + 契约/实现证据，再经 H3 签认 | A0/A3/A4 → H3 |
-| AI-2 | 时点真实：无 `as_of` 时数值、badge、disclaimer 均不渲染 | OPEN（A11/A12 测试证据缺） | 负向 e2e（无 as_of 不渲染）+ H3 签认 | H3/A7 |
-| AI-3 | badge/disclaimer 不可关闭/折叠；复制/导出携带 label+disclaimer；前端无硬编码 fallback | OPEN | e2e + 门禁证据 + H3 签认 | H3/A7 |
+| AI-1 | 响应带 `meta.ai.generated=true` + `content_version`/模型标识；服务端生成/展示留痕（模型、版本、时间、输入口径版本）≥3 年 | **CLOSED**（2026-11-17 approved，signoff §1） | 实现 + 留痕样本 + 契约/实现证据，再经 H3 签认 | A0/A3/A4 → H3 ✅ |
+| AI-2 | 时点真实：无 `as_of` 时数值、badge、disclaimer 均不渲染 | **CLOSED**（2026-11-17 approved，signoff §2） | 负向 e2e（无 as_of 不渲染）+ H3 签认 | H3/A7 ✅ |
+| AI-3 | badge/disclaimer 不可关闭/折叠；复制/导出携带 label+disclaimer；前端无硬编码 fallback | **CLOSED**（2026-11-17 approved，signoff §3） | e2e + 门禁证据 + H3 签认 | H3/A7 ✅ |
 
 - 分区纪律：G2 的签发只归 H3 的 **c_end** 分区；internal 分区由 owner 签（L130/L131），H1 与任何非 owner/H3 席位不得碰 signoff 字段。
 - 与 P1-5 的关系：`/ai` 页面壳（Now）**不展示模型生成内容**，故 G2 不阻塞页面壳开发；但「AI 内容对 C 端可见」以此关闭为前提。AI-4（措辞扫描）已 DONE，不等于 G2 关闭。

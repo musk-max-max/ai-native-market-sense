@@ -5,11 +5,11 @@
 - 依据签发记录：`reviews/compliance/AI-CARD-SIGNOFF-2026-11-06.md`（H3-SIGNOFF-AI-CARD-2026-11-06-v1，结论：AI-1/2/3 均不签）
 - 性质：**状态台账**。闭环判据逐字取自上述签发记录，不新增、不放宽、不改写签发记录本身；状态变更一律走文末「状态流水」追加。
 - 分区：**c_end 仅**（L130：internal 分区 owner 签，H3 只出复核意见，不代签）。
-- go-live 卡点：保持 **OPEN**，直至下列全部判据经 owner 提交证据、H3 复核签字。
+- go-live 卡点：**2026-12-29 复核：三项均已 CLOSED**（2026-11-17 signoff-2026-11-17.md §1/2/3 approved，owner m07606/m07611 授权 L0 代填 Mask(001)）。下方「均 OPEN」为 2026-11-06 快照，已过时。
 
 ## 一、逐卡跟踪主表
 
-### AI-1（响应元数据 + 服务端生成/展示留痕 ≥3 年）— 状态：OPEN（不签）
+### AI-1（响应元数据 + 服务端生成/展示留痕 ≥3 年）— 状态：CLOSED（2026-11-17 approved，signoff-2026-11-17.md §1）
 
 - owner：**A3**（/v1/ai/* 路由 + 留痕实现，本轮在途）、**A4**（契约/审计落库）；签发记录口径 A0/A3/A4。
 - 所依红线：H3-C01/C02/C10 + 红线④（`rules/redline-basis.json` v1.0.2、`rules/ai-content-policy.json` 1.1.2）。
@@ -21,7 +21,7 @@
 | AI1-3 | 展示留痕路径明确（哪个字段记录用户可见内容的 hash/analysis_id），给出实现位置 | 实现位置（文件:行）+ 样本行中该字段取值能与用户可见内容对应（hash 可复算或 analysis_id 可关联）；「展示留痕」与「生成留痕」区分清楚 | 未满足：展示留痕实现路径未见 | OPEN |
 | AI1-4 | 以上证据提交后由 H3 复核签字（本卡解除） | AI1-1..3 全部 PASS 后，H3 追加签发记录解除本卡 | — | BLOCKED-BY-AI1-1..3 |
 
-### AI-2（时点真实：无 as_of 时数值/badge/disclaimer 均不渲染）— 状态：OPEN（不签）
+### AI-2（时点真实：无 as_of 时数值/badge/disclaimer 均不渲染）— 状态：CLOSED（2026-11-17 approved，signoff-2026-11-17.md §2）
 
 - owner：**A6**（实现）、A11/A12（测试）、**A7**（E2E）。
 - 所依红线：H3-C02/C10 + 红线④ as_of。
@@ -33,7 +33,7 @@
 | AI2-3 | as_of 与 API 响应严格相等（含 `+08:00`），刷新失败保留旧数据 + 「未更新」标记 | 测试证据含：严格相等断言、跨时区用例、刷新失败用例（旧 as_of 保留 + 「未更新」标记可见） | 未满足：无此类用例 | OPEN |
 | AI2-4 | A11/A12 证据 + A7 E2E 报告提交后 H3 复核 | 两份报告齐、结论与 AI2-1..3 逐条对应 → H3 追加签发解除 | — | BLOCKED-BY-AI2-1..3 |
 
-### AI-3（badge/disclaimer 不可关闭/折叠；复制/导出携带 label+disclaimer；无硬编码 fallback）— 状态：OPEN（不签）
+### AI-3（badge/disclaimer 不可关闭/折叠；复制/导出携带 label+disclaimer；无硬编码 fallback）— 状态：CLOSED（2026-11-17 approved，signoff-2026-11-17.md §3）
 
 - owner：**A6**（实现）、**A7**（验收 + E2E）。
 - 所依红线：红线④ + H3-C01/C02。

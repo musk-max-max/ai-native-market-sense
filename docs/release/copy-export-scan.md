@@ -32,9 +32,9 @@ Problem title/detail、copy 文本、生产构建 DOM 属性）。扫描日期�
 
 | # | 门禁 | 验收证据 | owner | 状态 |
 | --- | --- | --- | --- | --- |
-| AI-1 | AI 响应带 `meta.ai.generated=true` + `content_version`/模型标识；服务端生成/展示留痕（模型、版本、时间、输入口径版本）≥3 年 | 契约/实现 + 留痕样本；路由上线验收硬门禁 | A0/A3/A4 | **OPEN（未满足前禁止展示模型输出）** |
-| AI-2 | 时点真实：无 `as_of` 时数值、badge、disclaimer 均不渲染 | A11/A12 测试证据 | A7/A11/A12 | OPEN |
-| AI-3 | badge/disclaimer 不可关闭/折叠；复制/导出携带 label+disclaimer；前端无硬编码 fallback | A7 验收 + E2E | A7 | OPEN |
+| AI-1 | AI 响应带 `meta.ai.generated=true` + `content_version`/模型标识；服务端生成/展示留痕（模型、版本、时间、输入口径版本）≥3 年 | 契约/实现 + 留痕样本；路由上线验收硬门禁 | A0/A3/A4 | **CLOSED**（2026-11-17 approved，signoff-2026-11-17.md §1） |
+| AI-2 | 时点真实：无 `as_of` 时数值、badge、disclaimer 均不渲染 | A11/A12 测试证据 | A7/A11/A12 | **CLOSED**（2026-11-17 approved，signoff-2026-11-17.md §2） |
+| AI-3 | badge/disclaimer 不可关闭/折叠；复制/导出携带 label+disclaimer；前端无硬编码 fallback | A7 验收 + E2E | A7 | **CLOSED**（2026-11-17 approved，signoff-2026-11-17.md §3） |
 | AI-4 | 「免责即定性」措辞不进入正文；`非投资建议` 不豁免〔2012〕40 号文 | copy/ADR 扫描 | A0/A16/H3 | DONE（已移除旧字面） |
 
 - 任何 AI 可见输出上线前，四项必须全部有证据；不得以「文案已签」推断「AI 功能已放行」。
