@@ -493,7 +493,11 @@ jobs:
             grep -a '^==> ' tests/e2e/up.log | tail -n 4 || true
             echo '--- 首个 ERROR ---'
             grep -a -m 3 -E '^ERROR|ERROR:|Traceback|error:' tests/e2e/up.log || true
-            # 失败步骤自己的输出：从最后一个 `==> seed 第 N/4 步` 标记起 12 行（不含 bash trace 噪声行）。
+            # L233：宿主↔容器连通性自证段（轮询超时后的诊断输出）——这是本轮最可能有信息的块，
+            # 必须优先发；否则被「进度+首个 ERROR」挤掉（L233 实测：annotations 只到 step11 的容器 dump，
+            # up.log 里的 L233 段一个字符都没发出来）。
+            echo '--- L233 连通性自证段 ---'
+            awk '/--- L233 宿主↔容器连通性诊断 ---/{f=1} /--- L233 诊断结束 ---/{f=0} f' tests/e2e/up.log | grep -av '^+ ' | head -n 40 || true
             echo '--- 失败步骤输出 ---'
             grep -a -n '^==> seed 第' tests/e2e/up.log | tail -n 1 | cut -d: -f1 | while IFS= read -r ln; do
               tail -n +"$ln" tests/e2e/up.log | grep -av '^+ ' | head -n 12 || true
