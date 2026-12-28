@@ -129,6 +129,29 @@ for _ in $(seq 1 30); do
   echo "  ...等待中 web=$WEB_HTTP api=$API_HTTP"
   sleep 3
 done
+# L238：daemon 侧端口绑定诊断（L237 实测：compose config 端口齐、NetworkSettings.Ports={} 且
+# compose ps PORTS 列空 → 配置对、daemon 没绑。需再证 HostConfig.PortBindings（daemon 收到没）
+# 与 dockerd iptables 配置（--iptables=false 会让 -p 静默 no-op，这是 GH runner 常见配置）。
+# 由 up.sh 在轮询超时分支里直接调用于发布端口诊断前。定义必须先于调用（bash 逐行执行）。
+diag_port_bind() {
+  {
+    echo "== ④ HostConfig.PortBindings（daemon 是否收到发布规格）=="
+    for c in api web; do
+      "${COMPOSE[@]}" ps -q "$c" 2>/dev/null | while IFS= read -r cid; do
+        [ -n "$cid" ] && docker inspect "$cid" --format "{{.Name}} portbindings={{json .HostConfig.PortBindings}} networkmode={{.HostConfig.NetworkMode}}" 2>/dev/null || true
+      done || true
+    done
+    echo "== ⑤ dockerd 配置（iptables / bridge / rootless）=="
+    (docker info 2>/dev/null | grep -iE 'iptables|rootless|bridge|network|server version' || echo "docker info 不可读")
+    echo "== ⑥ 容器网络详情（Networks.app-net 的 IPAM 是否真实分配）=="
+    for c in api web; do
+      "${COMPOSE[@]}" ps -q "$c" 2>/dev/null | while IFS= read -r cid; do
+        [ -n "$cid" ] && docker inspect "$cid" --format "{{.Name}} net={{json .NetworkSettings.Networks}}" 2>/dev/null || true
+      done || true
+    done
+  } | err
+}
+
 if [ "$WAIT_OK" != "1" ]; then
   echo "ERROR: api/web 90s 内未就绪（web=$WEB_HTTP api=$API_HTTP）—— 基础设施失败，不是用例失败。" >&2
   echo "       排查：docker compose ps；api/web 容器日志；端口映射。" >&2
@@ -162,6 +185,8 @@ for s in ('api','web','tushare-replay'):
     echo "== ③ compose ps ports（docker 视角）=="
     "${COMPOSE[@]}" ps --format '{{.Name}} {{.Ports}}' 2>/dev/null | grep -E 'api|web|replay' || true
   } | err
+  # L238：daemon 侧证据（HostConfig.PortBindings / dockerd 配置 / 容器网络 IPAM）
+  diag_port_bind
   echo "--- L233 诊断结束 ---"
   exit 2
 fi
