@@ -499,11 +499,11 @@ jobs:
             echo '--- L233 连通性自证段 ---'
             awk '/--- L233 宿主↔容器连通性诊断 ---/{f=1} /--- L233 诊断结束 ---/{f=0} f' tests/e2e/up.log | grep -av '^+ ' | head -n 40 || true
             echo '--- 失败步骤输出 ---'
-            grep -a -n '^==> seed 第' tests/e2e/up.log | tail -n 1 | cut -d: -f1 | while IFS= read -r ln; do
-              tail -n +"$ln" tests/e2e/up.log | grep -av '^+ ' | head -n 12 || true
-            done
+            (grep -a -n '^==> seed 第' tests/e2e/up.log | tail -n 1 | cut -d: -f1 || true) | while IFS= read -r ln; do
+              [ -n "$ln" ] && tail -n +"$ln" tests/e2e/up.log | grep -av '^+ ' | head -n 12 || true
+            done || true
             echo '--- 尾部 ---'
-            tail -n 2 tests/e2e/up.log
+            tail -n 2 tests/e2e/up.log || true
           } | emit
       - name: 失败时转储栈日志
         if: failure()

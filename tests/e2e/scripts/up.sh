@@ -144,9 +144,9 @@ if [ "$WAIT_OK" != "1" ]; then
   echo "== 宿主→容器 直连测试（3 秒超时，重试一次）=="
   for i in 1 2; do
     echo "-- 第 ${i} 次：web /healthz --"
-    curl -sv --max-time 3 "${E2E_WEB_URL:-http://127.0.0.1:3000}/healthz" 2>&1 | tail -5
+    curl -sv --max-time 3 "${E2E_WEB_URL:-http://127.0.0.1:3000}/healthz" 2>&1 | tail -5 || true
     echo "-- 第 ${i} 次：api /healthz --"
-    curl -sv --max-time 3 "${E2E_API_URL:-http://127.0.0.1:8081}/healthz" 2>&1 | tail -5
+    curl -sv --max-time 3 "${E2E_API_URL:-http://127.0.0.1:8081}/healthz" 2>&1 | tail -5 || true
     sleep 1
   done
   echo "--- L233 诊断结束 ---"
