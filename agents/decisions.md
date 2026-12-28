@@ -2758,3 +2758,12 @@ Open objectives: ①H3 正式回签 f58 前端快照（A7 已发）②H3 回签�
 - **本地验证**：YAML OK、`up.sh -n` OK、`global-setup.js --check` OK。仍无 docker 本地复验（本机无 docker）。
 - **边界**：栈 DOWN 的**根因**（api/web 为何起不来）尚未落定——上一轮 step8 转绿说明 seed 链过了，api/web 是在 preflight 时（或其后）退出。本提交让**根因可见**（容器状态自证），不猜；等下一轮 CI annotation。
 - **教训（三层）**：诊断链必须逐层 fail-open；「SKIP」不是「通过」也不是「失败」——ENV_STACK_DOWN 这类**基础设施**SKIP 必须显式升级为失败，不能与「数据未就绪」混为一种 WARN。
+
+## L232 — 起栈竞态落定：`up -d --wait` 不等健康，改宿主 /healthz 轮询（L0 亲跑，2026-12-28）
+
+- **L231 容器转储揭示真因**（run 52326526349，head 54cde3a，job 161834509827）：step11 转储时**全部容器 healthy**——`api-1 Up 11 seconds (healthy)`、`web-1 Up 5 seconds (healthy)`、postgres/redis/replay 全 `Up (healthy)`，api 日志 `Server listening at http://172.18.0.5:8080`。**但 preflight 报 `ENV_STACK_DOWN`**。
+- **根因**：`up -d --wait api web`（up.sh:112）在本 runner 上**不等健康就返回**；preflight 立跑 → `Connection refused` → `ENV_STACK_DOWN`。纯**竞态**，非崩溃——30s 后容器全健康。`--wait` 只等容器 Running，不等 HEALTHCHECK 通过（compose 的 --wait 语义依赖 healthcheck，但 api 的 HEALTHCHECK start-period=10s + retries=6 意味着健康判定可晚于 up 返回）。
+- **修复**（up.sh +24 行）：api/web up 后对**宿主可达**端点显式轮询——`${E2E_WEB_URL:-http://127.0.0.1:3000}/healthz` 与 `${E2E_API_URL:-http://127.0.0.1:8081}/healthz` 双 200 才继续（最多 90s / 30 次×3s）；超时 `exit 2`（基础设施失败，不是用例失败）。这样 preflight 的 ENV_STACK_DOWN 只剩「真没起来」一种含义，不再是竞态误报。
+- **本地验证**：`up.sh -n` OK。仍无 docker 本地复验。
+- **边界**：api/web 的 `/healthz` 在 preflight 语义里已是「data_ready」的权威来源（ingest-report 存在才 200 还是 200 即容器活？——preflight 的 data_ready 检查另走 ingest-report.json，不冲突）；healthz 双 200 只保证「容器活 + 外壳响应」，数据就绪仍由 preflight 的 DATA_READY 判定。
+- **教训**：`docker compose up -d --wait` 的 `--wait` **不是**「等到 healthy」，而是「等到 Running」；带 start-period 的 HEALTHCHECK 可让健康判定晚于 up 返回。任何「起完就探」的脚本都必须显式轮询健康端点，不能依赖 --wait 的语义假设。
