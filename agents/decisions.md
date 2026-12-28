@@ -2709,3 +2709,24 @@ Open objectives: ①H3 正式回签 f58 前端快照（A7 已发）②H3 回签�
 **验证**：`python3 -c "yaml.safe_load"` 解析通过（e2e job 12 步）；actionlint 1.7.4 + shellcheck 0.10.0 → EXIT=0；`prettier --check .github/workflows/ci.yml` → 通过；annotation snippet 在本机用假 `up.log` 跑通（`::error::` 三行 + step summary 块）。
 
 **边界**：本次**不**取消 `continue-on-error`（要求「首次连续 3 次绿」）；也**不**猜 e2e 的根因 —— 等下一轮 run 的 annotation 给出真实失败行。
+
+## L229 — e2e 真栈根因落定：ingress seed 缺 `ALLOW_INSECURE_ENDPOINT`（L0 亲跑，2026-12-28）
+
+- **annotation 已给出真实失败行**（L228 的产物，免 token 可读，见 check-runs/156332280356/annotations）：
+  - `error: endpoint must be https (got 'http://tushare-replay:18080'); set ALLOW_INSECURE_ENDPOINT=1 to allow insecure (local test only)`
+  - `ERROR: seed 第 1/4 ingress 步（ingress）退出码 2`；`ingest-report ready=False failed_step=ingress reason=INGEST_FAILED:ingest:UNKNOWN`
+  - 同一 run 里其余 **12 job 全 success**（含 e2e static），e2e real stack 是唯一 failure，被 `continue-on-error` 吞成 PARTIAL。
+- **根因**：H4 SEC-008（G2）的 `HttpTransport._validate_endpoint`（`services/ingest/src/market_ingest/adapters/tushare/transport.py:83`）对**任何** `http://` 端点都要求显式 `ALLOW_INSECURE_ENDPOINT=1`，即使 host 在 loopback 集合里（测试 `test_http_local_without_allow_raises` 明写此语义：`http://127.0.0.1:18081` 无旗标即 `ValueError`）。
+  - e2e 的 `ingress` seed 服务确实用 `TUSHARE_API_URL: http://tushare-replay:18080`（compose L200），走的是 `HttpTransport`（adapter.py:998，`replay_fixture` 未注入才落到 HttpTransport）。
+  - 2026-11-24 的 `b0499ef` 只解决了「compose 服务名 `tushare-replay` 不在 loopback 集合」这一半（`or host.startswith("tushare-replay")`），**没有**解决「非 loopback 仍须 `ALLOW_INSECURE_ENDPOINT=1`」这一半——`is_local` 与 `allow` 是 **AND** 关系。所以修完白名单，e2e 真栈仍 exit 2。
+  - 本机无 docker，无法本地复现，这一半一直被掩盖（L227 同源的教训：本机存在 ≠ CI 存在；这里是本机不存在 docker，CI 才有 docker）。
+- **修复**（2 文件，+13 行，不改任何门禁代码逻辑）：
+  1. `tests/e2e/docker-compose.yml` 的 `ingress` 服务加 `ALLOW_INSECURE_ENDPOINT: "1"`（仅栈内录播代理）。
+  2. `tests/e2e/scripts/validate_compose.py` 加 1 条静态断言（83→84 项）：`ingress ALLOW_INSECURE_ENDPOINT=1`。**为什么加断言**：这个旗标是 fail-closed 的例外开关，靠人工记忆必会再丢；断言保证「旗标缺失」在**本地/无 docker** 就能被发现，而不是等 CI 真栈红。
+- **安全边界未放宽**：
+  - `ALLOW_INSECURE_ENDPOINT=1` 只放行**栈内** http 录播代理；`app-net internal: true`（compose L271）结构性保证容器无外网出口，真 tushare 连不上——**双保险同时成立**。
+  - 默认栈仍 `TUSHARE_TOKEN` 不出现（validate_compose:102 断言）；`api` 服务的 `DATA_SOURCE_MODE=replay` + `TUSHARE_API_URL=http://tushare-replay:18080` 语义未变（api 侧经 services/market 走 serving 视图，不经 python HttpTransport，未受影响）。
+  - `http://127.0.0.1` / `https://tuaremax.top` 等生产/mirror 路径的 https 强制**完全不变**（`_validate_endpoint` 未动）。
+- **本地验证**：`python3 tests/e2e/scripts/validate_compose.py` → **84/84 项通过**；`python3 -m pytest services/ingest/tests/test_transport.py` → 全绿（SEC-007/008/009 三组语义零回归）。
+- **边界**：本次**不能**本地跑真栈验证（本机无 docker）。`up.sh` 第 8 步是否真转绿，要等下一轮 CI run 的 annotation——L228 的可诊断化通道已就位，若仍红会给出新的失败行，而不是 `exit code 2` 的黑盒。`continue-on-error` 暂不取消，待「连续 3 次绿」达成。
+- **教训**：「把 host 加进白名单」≠「放行」；SEC-008 的 `is_local AND allow` 双条件，任何一端漏配都会 fail-closed。白名单类修复必须在**能真的 up 起栈**的环境复验，而不是只跑静态校验。

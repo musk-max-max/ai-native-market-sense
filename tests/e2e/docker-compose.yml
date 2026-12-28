@@ -198,6 +198,13 @@ services:
       REDIS_URL: redis://redis:6379/0
       DATA_SOURCE_MODE: replay
       TUSHARE_API_URL: http://tushare-replay:18080
+      # H4 SEC-008 的非 https 端点放行：adapter 侧默认 fail-closed，任何 http:// 端点都须显式
+      # ALLOW_INSECURE_ENDPOINT=1（services/ingest/src/market_ingest/adapters/tushare/transport.py:83）。
+      # e2e 的 ingress seed 走 http://tushare-replay:18080（compose 服务名，不在 loopback 集合），
+      # 缺此旗标时 HttpTransport 构造即 ValueError → seed 第 1/4 步 exit 2 → 整栈 data_ready=false。
+      # 安全边界仍由 app-net internal=true 结构性保证（无外网出口，不可能打到真实 tushare），
+      # 本旗标只放行栈内录播代理，不放宽生产/mirror 的 https 强制。
+      ALLOW_INSECURE_ENDPOINT: "1"
       FIXTURES_DIR: /fixtures/tushare
       ODS_ROOT: /data/ods
       INGEST_DB: /data/ingest.db

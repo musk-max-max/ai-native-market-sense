@@ -245,6 +245,12 @@ def main(argv) -> int:
     rep.check(urlparse(str(env_of(ingress, "TUSHARE_API_URL") or "")).hostname == "tushare-replay",
               "ingress TUSHARE_API_URL 指向录播代理（禁止真实 tushare）",
               f"实际 {env_of(ingress, 'TUSHARE_API_URL')!r}")
+    # H4 SEC-008（G2）：非 https 端点 fail-closed，仅显式旗标放行本地/回环录播。
+    # e2e ingress 的录播代理走 http（compose 服务名不在 loopback 集合），无旗标 → 构造即 ValueError。
+    # 旗标与 app-net internal=true 必须同时成立：旗标放行栈内录播，internal 禁出网（双保险）。
+    rep.check(env_of(ingress, "ALLOW_INSECURE_ENDPOINT") == "1",
+              "ingress ALLOW_INSECURE_ENDPOINT=1（仅放行栈内 http 录播代理；SEC-008 旗标）",
+              f"实际 {env_of(ingress, 'ALLOW_INSECURE_ENDPOINT')!r}；缺此旗标 HttpTransport 构造即 ValueError，seed 1/4 步 exit 2")
 
     wl = services.get("warehouse-load") or {}
     load_dockerfile = str((wl.get("build") or {}).get("dockerfile") or "")
