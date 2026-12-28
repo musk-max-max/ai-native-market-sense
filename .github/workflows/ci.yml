@@ -428,22 +428,25 @@ jobs:
         # 失败后才写、且只含 compose 服务日志，抓不到 seed 链/bash 层的退出码来源。
         # 这里用 bash -x + tee 把完整 trace 落到 tests/e2e/up.log 并随 artifact 上传；
         # pipefail 保证退出码仍是 up.sh 的真实退出码（不被 tee 覆盖）。
+        # L240：up.sh 已改为**网络内**就绪验证（compose exec 探针，不经宿主端口发布）。
         run: |
           set -o pipefail
           bash -x tests/e2e/scripts/up.sh 2>&1 | tee tests/e2e/up.log
-      - name: 跑 P0 E2E（不注入 TUSHARE_TOKEN）
+      - name: 跑 P0 E2E（不注入 TUSHARE_TOKEN；网络内 e2e-runner）
         # L229/L230：step9 曾黑盒失败（1 秒 crash，真实原因只能在 admin-only 日志里）。
         # 与 step8 同源处理：trace 落盘 e2e.log，失败时把失败步骤/用例/退出码自证成 annotation，
         # 免 admin 可读（check-runs annotations 上限每步 10 条，故 emit 严格限量）。
         # set +e 保证 emit 失败不会吞掉真实的 playwright 退出码（pipefail 取真实码）。
+        # L240：playwright 在 app-net **网络内**跑（e2e-runner 容器，服务名可达 web/api/replay）；
+        # 宿主端口因 internal=true 是 no-op，不能再在宿主跑 playwright（L237–L239 定论）。
         run: |
           set -o pipefail
           cd tests/e2e
           set +e
-          # 注意：已 cd 进 tests/e2e，trace 文件名是相对当前目录的 e2e.log
-          # （artifact 收集用仓库根的 tests/e2e/e2e.log，勿写成 tests/e2e/e2e.log，那会落到
-          #   tests/e2e/tests/e2e/e2e.log 并因目录不存在而失败）。
-          pnpm exec playwright test 2>&1 | tee e2e.log
+          # e2e-runner 容器内跑 preflight + playwright；退出码即 playwright 真实码。
+          # 日志经 run_e2e.sh 的 tee 落到容器内 e2e.log（/repo 挂载 → 宿主 tests/e2e/e2e.log）。
+          docker compose -p "${E2E_COMPOSE_PROJECT:-market-sense-e2e}" -f docker-compose.yml \
+            run --rm e2e-runner 2>&1 | tee e2e.log
           rc=${PIPESTATUS[0]}
           set -e
           if [ "${rc}" -ne 0 ]; then

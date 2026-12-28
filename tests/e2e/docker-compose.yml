@@ -161,6 +161,37 @@ services:
       - "127.0.0.1:${E2E_WEB_PORT:-3000}:3000"
     networks: [app-net]
 
+  # ---- E2E 探针执行器（L240）----
+  # app-net internal=true ⇒ 宿主端口发布是 no-op（L237–L239 定论），探针（preflight/playwright）
+  # 必须在网络内跑：e2e-runner 挂在 app-net，按服务名访问 web:3000 / api:8080 / tushare-replay:18080。
+  # 镜像自带 chromium+node+python3（mcr.microsoft.com/playwright），apt 装 psql（dbQuery 直连 postgres）。
+  # 仓库 rw 挂载 /repo（CI 临时 checkout）；node_modules 在容器内生成（宿主的是 macOS 二进制）。
+  # 不用 ports（网络内访问，不经宿主发布）。run: `docker compose run --rm e2e-runner`。
+  e2e-runner:
+    build:
+      context: ../..
+      dockerfile: tests/e2e/e2e-runner.Dockerfile
+    environment:
+      # 网络内服务名（不经宿主端口；宿主 3000/8081/18081 因 internal=true 不可达）。
+      E2E_BASE_URL: http://web:3000
+      E2E_WEB_URL: http://web:3000
+      E2E_API_URL: http://api:8080
+      E2E_REPLAY_URL: http://tushare-replay:18080
+      E2E_API_BASE: http://api:8080
+      E2E_PG_DSN: postgres://market:market_e2e_only_local@postgres:5432/market
+      E2E_AUTH_AUTOSEED: "${E2E_AUTH_AUTOSEED:-0}"
+      E2E_ENTITLEMENT_MATRIX: "${E2E_ENTITLEMENT_MATRIX:-normal}"
+      E2E_STATUS_FILE: /repo/tests/e2e/.e2e-status.json
+      E2E_AUTH_TOKEN_FILE: /repo/tests/e2e/.state/e2e-auth-token
+      E2E_COMPOSE_PROJECT: "${E2E_COMPOSE_PROJECT:-market-sense-e2e}"
+      CI: "${CI:-0}"
+    volumes:
+      - ../..:/repo
+    networks: [app-net]
+    depends_on:
+      api: {condition: service_healthy}
+      web: {condition: service_healthy}
+
   # ---- seed 流水线（契约 §1；Lead m01015 裁定：单职责镜像，不往 ingest 镜像塞 warehouse） ----
   # 顺序由 scripts/up.sh 用 `run --rm` 编排：db-migrate → ingress → warehouse-load → ingest-report。
   # 任一步非零不算「E2E 通过」；up.sh 最终退出码取第一个非零。

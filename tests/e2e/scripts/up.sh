@@ -1,13 +1,19 @@
 #!/usr/bin/env bash
 # 起 E2E 真栈（A12 owns）。顺序（Lead m01015）：
-#   postgres/redis/replay → db-migrate → ingress → warehouse-load → ingest-report → api/web → preflight
+#   postgres/redis/replay → db-migrate → ingress → warehouse-load → ingest-report → api/web → 就绪验证
 # 任一步 seed 非零 = 整栈 fail（api/web 仍起，让 /healthz 能报 data_ready=false）；
-# 最终退出码 = seed 链第一个非零（不拿 preflight 的码覆盖它）；seed 全 0 才看 preflight。
+# 最终退出码 = seed 链第一个非零（不拿 preflight 的码覆盖它）；seed 全 0 才看就绪验证。
 # 用法：
 #   bash tests/e2e/scripts/up.sh              # 首次/变更后：构建 + seed + 起栈
 #   bash tests/e2e/scripts/up.sh --no-seed    # 跳过 seed（只验证栈能起）
 #   bash tests/e2e/scripts/up.sh --no-build   # 复用已有镜像
 # 依赖：docker + docker compose v2（无 docker 时明确报错退出，不静默跳过）。
+#
+# L240（本文件大改）：app-net internal=true ⇒ 宿主端口发布是 no-op（docker docs：
+# 「internal 网络没有到宿主网络接口的连接」；L237–L239 实测 HostConfig.PortBindings 有
+# 规格、NetworkSettings.Ports={}）。因此**宿主 curl 永远不可达** api/web，旧轮询必失败。
+# 就绪验证改为在 app-net **网络内** `compose exec`（daemon 通道，不经宿主网络），
+# preflight/playwright 由 e2e-runner 容器在网络内跑（见 run_e2e.sh / e2e-runner.Dockerfile）。
 set -euo pipefail
 
 E2E_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -111,96 +117,44 @@ fi
 echo "==> 启动 api / web"
 "${COMPOSE[@]}" up -d --wait "${BUILD[@]}" api web
 
-# L232：`up -d --wait` 在本 runner 上不等健康就返回（L231 实测：preflight 立跑拿到
-# Connection refused 报 ENV_STACK_DOWN，但 30s 后 step11 转储时 api/web 全部 healthy
-# ——纯竞态，非崩溃）。改为对宿主可达端点做显式健康轮询，确定性等待。
-echo "==> 等待 api/web 就绪（health 轮询，最多 90s）"
+# L240：就绪验证改在 app-net **网络内**（compose exec，经 daemon 通道，不经宿主网络）。
+# 旧逻辑用宿主 curl 打 127.0.0.1:3000/8081 —— internal=true 网络端口发布是 no-op，
+# 宿主永远拿 000（L237–L239 定论），90s 必超时。exec 到 api/web 容器内打自己 127.0.0.1 端口，
+# 即「容器内自连」路径（L236 已证 200），可靠且不依赖宿主发布。
+echo "==> 等待 api/web 就绪（网络内 exec 探针，最多 90s）"
 WAIT_OK=0
 WEB_HTTP=000
 API_HTTP=000
 for _ in $(seq 1 30); do
-  WEB_HTTP=$(curl -s -o /dev/null -w "%{http_code}" --max-time 3 "${E2E_WEB_URL:-http://127.0.0.1:3000}/healthz" || echo 000)
-  API_HTTP=$(curl -s -o /dev/null -w "%{http_code}" --max-time 3 "${E2E_API_URL:-http://127.0.0.1:8081}/healthz" || echo 000)
+  # 在 api 容器内打自己（api 监听 8080）；在 web 容器内打自己（web 监听 3000）。
+  API_HTTP=$("${COMPOSE[@]}" exec -T api node -e "fetch('http://127.0.0.1:8080/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))" 2>/dev/null && echo 200 || echo 000)
+  WEB_HTTP=$("${COMPOSE[@]}" exec -T web node -e "fetch('http://127.0.0.1:3000/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))" 2>/dev/null && echo 200 || echo 000)
   if [ "$WEB_HTTP" = "200" ] && [ "$API_HTTP" = "200" ]; then
     WAIT_OK=1
-    echo "  api/web 就绪（web=$WEB_HTTP api=$API_HTTP）"
+    echo "  api/web 就绪（网络内 web=$WEB_HTTP api=$API_HTTP）"
     break
   fi
   echo "  ...等待中 web=$WEB_HTTP api=$API_HTTP"
   sleep 3
 done
-# L238：daemon 侧端口绑定诊断（L237 实测：compose config 端口齐、NetworkSettings.Ports={} 且
-# compose ps PORTS 列空 → 配置对、daemon 没绑。需再证 HostConfig.PortBindings（daemon 收到没）
-# 与 dockerd iptables 配置（--iptables=false 会让 -p 静默 no-op，这是 GH runner 常见配置）。
-# 由 up.sh 在轮询超时分支里直接调用于发布端口诊断前。定义必须先于调用（bash 逐行执行）。
-diag_port_bind() {
-  {
-    echo "== ④ HostConfig.PortBindings（daemon 是否收到发布规格）=="
-    for c in api web; do
-      "${COMPOSE[@]}" ps -q "$c" 2>/dev/null | while IFS= read -r cid; do
-        [ -n "$cid" ] && docker inspect "$cid" --format "{{.Name}} portbindings={{json .HostConfig.PortBindings}} networkmode={{.HostConfig.NetworkMode}}" 2>/dev/null || true
-      done || true
-    done
-    echo "== ⑤ dockerd 配置（iptables / bridge / rootless）=="
-    (docker info 2>/dev/null | grep -iE 'iptables|rootless|bridge|network|server version' || echo "docker info 不可读")
-    echo "== ⑥ 容器网络详情（Networks.app-net 的 IPAM 是否真实分配）=="
-    for c in api web; do
-      "${COMPOSE[@]}" ps -q "$c" 2>/dev/null | while IFS= read -r cid; do
-        [ -n "$cid" ] && docker inspect "$cid" --format "{{.Name}} net={{json .NetworkSettings.Networks}}" 2>/dev/null || true
-      done || true
-    done
-  } | err
-}
 
 if [ "$WAIT_OK" != "1" ]; then
   echo "ERROR: api/web 90s 内未就绪（web=$WEB_HTTP api=$API_HTTP）—— 基础设施失败，不是用例失败。" >&2
-  echo "       排查：docker compose ps；api/web 容器日志；端口映射。" >&2
-  # L233：把「宿主为何不可达」自证（免 admin 可读）——端口映射 + 容器内自连 + 宿主侧 ss。
-  # L236：诊断直接以 ::error:: 发到 step8 自身 annotation（step10 的 emit 会因 check-run
-  # annotation 上限/被 step11 容器 dump 挤掉而不可见——L234/L235 两轮实测均如此）。
-  # 每行 ::error:: 都会被 GitHub 捕获为 step8 的 annotation，不依赖 step10/step11。
-  echo "--- L233 宿主↔容器连通性诊断 ---"
-  # L237：按「证据优先」重排并压缩到 annotation 上限内（每步 10 条）。
-  # L236 实测：容器内自连全 200（api/web 打自己健康），但 {{.Ports}} 与 compose ps 的
-  # PORTS 列对**所有**容器（含 tushare-replay 的 18081）都是空 —— 发布端口根本没建出来。
-  # 三种候选根因须靠数据区分：①compose config 丢了 ports（repo 问题）②docker 没发布
-  # （daemon 问题）③bridge/iptables 断（网络问题）。因此只发这三组证据，去掉已证三次的
-  # 自连/直连/ss 噪声（自连 200 已定论，无需再证）。
-  err() { sed -e 's/%/%25/g' -e 's/\r//g' | while IFS= read -r line; do [ -n "$line" ] && echo "::error::${line}"; done; }
-  # L239：①②③（config 端口齐 / NetworkSettings.Ports={} / compose ps 空）已在 L237+L238
-  # 两轮定论，本轮到**新证据**，由 diag_port_bind 发出（④HostConfig.PortBindings ⑤dockerd 配置
-  # ⑥容器网络 IPAM），顺序保证进每步 10 条 annotation 上限（L238 实测 ④⑤⑥ 被 ①②③ 挤掉）。
-  diag_port_bind
-  echo "--- L233 诊断结束 ---"
+  echo "       排查：docker compose ps；api/web 容器日志；compose exec 探针。" >&2
+  # L240：诊断直发 step8 自身 annotation（L236 教训：annotation 捕获发生在产生它的步骤，
+  # 跨步骤转发会被 step11 容器 dump 挤掉）。exec 探针结果即诊断——容器内自连 web/api。
+  emit() { sed -e 's/%/%25/g' -e 's/\r//g' | while IFS= read -r line; do [ -n "$line" ] && echo "::error::${line}"; done; }
+  {
+    echo "== 网络内 exec 探针结果（api=$API_HTTP web=$WEB_HTTP）=="
+    "${COMPOSE[@]}" ps --format '{{.Name}} {{.State}} {{.Health}}' 2>/dev/null | grep -E 'api|web|postgres|replay' || true
+    echo "== api 容器日志（尾部 8 行）=="
+    "${COMPOSE[@]}" logs api --no-color --tail=8 2>/dev/null || true
+    echo "== web 容器日志（尾部 8 行）=="
+    "${COMPOSE[@]}" logs web --no-color --tail=8 2>/dev/null || true
+  } | emit
   exit 2
 fi
 
-echo "==> preflight"
-set +e
-python3 scripts/preflight.py
-PREFLIGHT_RC=$?
-set -e
-
-if [ "$SEED_RC" -ne 0 ]; then
-  echo "ERROR: seed 链失败（步骤：${SEED_FAILED_STEP:-未知}，退出码 $SEED_RC）—— 栈/实现可能没问题，但数据没进来；不记 E2E 通过。" >&2
-  exit "$SEED_RC"
-fi
-if [ "$PREFLIGHT_RC" -eq 1 ]; then
-  echo "ERROR: preflight FAIL —— E2E 资产/配置有缺陷（compose/fixture/quarantine），见上方明细。" >&2
-  exit 1
-fi
-if [ "$PREFLIGHT_RC" -eq 78 ]; then
-  echo "WARN: preflight SKIP —— 栈已起，但数据/实现未就绪，E2E 用例会 skip（不是 pass）。" >&2
-  # L231：ENV_STACK_DOWN 不是「数据/实现未就绪」的 WARN，而是基础设施**没起来**。
-  # 它意味着 api/web 从宿主机不可达（L230 实测：up.sh exit 0 但 step9 全部 Connection refused）。
-  # 必须在此让 up.sh 非零，否则 CI step8 绿、step9 红，且真因被「continue-on-error」吞掉。
-  if grep -q "ENV_STACK_DOWN" .e2e-status.json 2>/dev/null; then
-    echo "ERROR: preflight ENV_STACK_DOWN —— 真栈未就绪（需 docker compose up）；这是基础设施失败，不是用例失败。" >&2
-    echo "       排查：docker compose ps；容器健康状态；api/web 端口映射；见 stack.log。" >&2
-    exit 2
-  fi
-fi
-
 echo
-echo "栈已就绪：web=${E2E_WEB_URL:-http://127.0.0.1:3000} api=${E2E_API_URL:-http://127.0.0.1:8081} replay=${E2E_REPLAY_URL:-http://127.0.0.1:18081}"
-echo "跑 E2E：cd tests/e2e && npm ci && npx playwright install chromium && npx playwright test"
+echo "栈已就绪：web=http://web:3000 api=http://api:8080 replay=http://tushare-replay:18080（app-net 网络内）"
+echo "跑 E2E：cd tests/e2e && docker compose -f docker-compose.yml run --rm e2e-runner"

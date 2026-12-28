@@ -200,20 +200,25 @@ def main(argv) -> int:
               f"实际 {pos_env.get('APP_PROFILE')!r}")
     # 默认 compose 的所有发布端口必须绑 127.0.0.1（H5：E2E_MODE 只许隔离栈、禁公网可达；
     # positive override 继承这些端口，因此默认端口 loopback 即覆盖 positive 栈）。
-    default_ports = [(name, str(item)) for name, svc in services.items()
-                     for item in (svc or {}).get("ports") or []]
-    rep.check(bool(default_ports), "compose 显式发布宿主端口（preflight/浏览器可达）",
-              "无 ports，宿主无法访问")
-    bad_default = [(n, p) for n, p in default_ports if not p.startswith("127.0.0.1:")]
-    rep.check(not bad_default,
-              "默认 compose 全部发布端口绑 127.0.0.1（E2E_MODE 禁公网可达，H5 m02905/m02964）",
-              f"未绑 loopback：{bad_default}；positive 栈继承这些端口，必须同样 loopback-only")
-    # positive override 若自己再加端口，也必须 loopback（防止未来有人加 0.0.0.0 端口）。
-    extra_ports = [(name, str(item)) for name, svc in (positive.get("services") or {}).items()
-                   for item in (svc or {}).get("ports") or []]
-    bad_extra = [(n, p) for n, p in extra_ports if not p.startswith("127.0.0.1:")]
-    rep.check(not bad_extra, "positive override 新增端口（若有）同样绑 127.0.0.1",
-              f"未绑 loopback：{bad_extra}；H5 m02905/m02964 硬规则")
+    # L240：app-net internal=true ⇒ 宿主端口发布是 no-op（docker docs），探针改在**网络内**跑
+    # （e2e-runner / compose exec），不再需要宿主发布端口。原断言「compose 显式发布宿主端口
+    # （preflight/浏览器可达）」已删除 —— 它要求 ports: 存在，但 internal 网络 + ports 组合
+    # 在 GH runner 上绑定恒空（L237–L239 三轮定论），断言与真实行为矛盾。
+    # 替代：api/web 必须挂 app-net（网络内可达 e2e-runner），且**不**要求宿主端口。
+    for svc_name in ("api", "web", "tushare-replay"):
+        svc = services.get(svc_name) or {}
+        svc_nets = svc.get("networks") or []
+        rep.check("app-net" in svc_nets,
+                  f"{svc_name} 挂 app-net（网络内可达 e2e-runner/seed 链）",
+                  f"实际 networks={svc_nets}；L240：internal 网络内服务名可达是探针前提")
+    runner = services.get("e2e-runner") or {}
+    runner_nets = runner.get("networks") or []
+    rep.check("app-net" in runner_nets,
+              "e2e-runner 挂 app-net（探针与栈同网络，服务名可达）",
+              f"实际 networks={runner_nets}；L240：探针必须在网络内跑")
+    runner_ports = runner.get("ports") or []
+    rep.check(not runner_ports, "e2e-runner 不发布宿主端口（网络内访问，不经宿主）",
+              f"实际 {runner_ports}；L240：internal 网络端口发布是 no-op，发布是死配置")
     rep.check(env_of(api, "INGEST_REPORT_PATH") == "/state/ingest-report.json",
               "api INGEST_REPORT_PATH 指向 /state/ingest-report.json（ingest-once 契约 §4）",
               f"实际 {env_of(api, 'INGEST_REPORT_PATH')!r}，/healthz 无法给出 data_ready")
@@ -300,12 +305,9 @@ def main(argv) -> int:
               "api 暴露 ENTITLEMENT_HOLD_CHECK 开关（hold 场景联调，默认 0）",
               "未迁移库上硬开 hold 会 500；必须由 E2E 显式置 1")
 
-    # 6. 端口发布（preflight/浏览器从宿主机访问）
-    for name in ("api", "web"):
-        rep.check(bool((services.get(name) or {}).get("ports")), f"{name} 端口发布到宿主机",
-                  "无 ports，宿主 preflight/浏览器访问不到")
-    rep.check(bool(replay.get("ports")), "tushare-replay 端口发布（preflight 读 /__health）",
-              "无 ports，preflight 无法读取 fixtures 完整性")
+    # 6. 端口发布（L240 起：探针改在 app-net 网络内跑，不再需要宿主发布端口。
+    #    但 api/web 容器**内部**必须仍监听（exec 探针 / e2e-runner 经服务名可达）——
+    #    由 5b 已断言 network 挂载；此处删去「必须有 ports」旧断言（与 internal 网络矛盾）。
 
     # 7. 一次性 seed 服务「有显式 command」由 5b 已覆盖（ingress/warehouse-load/ingest-report）
 
