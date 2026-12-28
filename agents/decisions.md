@@ -2767,3 +2767,11 @@ Open objectives: ①H3 正式回签 f58 前端快照（A7 已发）②H3 回签�
 - **本地验证**：`up.sh -n` OK。仍无 docker 本地复验。
 - **边界**：api/web 的 `/healthz` 在 preflight 语义里已是「data_ready」的权威来源（ingest-report 存在才 200 还是 200 即容器活？——preflight 的 data_ready 检查另走 ingest-report.json，不冲突）；healthz 双 200 只保证「容器活 + 外壳响应」，数据就绪仍由 preflight 的 DATA_READY 判定。
 - **教训**：`docker compose up -d --wait` 的 `--wait` **不是**「等到 healthy」，而是「等到 Running」；带 start-period 的 HEALTHCHECK 可让健康判定晚于 up 返回。任何「起完就探」的脚本都必须显式轮询健康端点，不能依赖 --wait 的语义假设。
+
+## L233 — 宿主↔容器连通性自证：发布端口不可达诊断段（L0 亲跑，2026-12-28）
+
+- **L232 轮询仍超时**（run 52327823320，head 7dc2118，job 161839080570，step8 3m2s 后 exit 2）：90s 轮询 web=000 api=000，但 step11 转储 api/web/postgres/redis/replay **全部 Up healthy**，api 容器内 `GET /healthz host=127.0.0.1:8080` 返回 200（reqId req-p/req-q）。
+- **结论**：不是竞态（L232 轮询已排除 timing），是**宿主→容器发布端口持续不可达**。唯一结构性异常：app-net `internal: true`（compose:274-278）——internal 网络理论上不影响 published ports 回程，但需实证。
+- **修复**（up.sh +18 行）：轮询超时后自证段——①`compose ps --format '{{.Name}} {{.Ports}}'`（端口映射）；②`compose exec api/web node -e fetch('http://127.0.0.1:PORT/healthz')`（容器内自连，区分「服务没监听」vs「宿主不可达」）；③宿主 `ss -ltnp | grep :3000/:8081`（宿主侧监听）；④宿主→容器 `curl -sv --max-time 3` 两次（失败详情）。
+- **边界**：仍无 docker 本地复验；真因（端口映射失效 vs internal 网络 vs 发布地址绑定差异）下一轮 annotation 分晓。**不猜**（延续 L229 教训：网络/白名单类修复必须能真的 up 复验）。
+- **教训**：容器内部 healthy ≠ 宿主可达。`docker compose ps` 的 healthy 状态证明的是容器内进程活，**不是** published port 的可达性——两者之间隔着 port mapping + 网络栈回程，任何一环都可让宿主 000 而容器全绿。
