@@ -432,17 +432,40 @@ jobs:
           set -o pipefail
           bash -x tests/e2e/scripts/up.sh 2>&1 | tee tests/e2e/up.log
       - name: 跑 P0 E2E（不注入 TUSHARE_TOKEN）
+        # L229/L230：step9 曾黑盒失败（1 秒 crash，真实原因只能在 admin-only 日志里）。
+        # 与 step8 同源处理：trace 落盘 e2e.log，失败时把失败步骤/用例/退出码自证成 annotation，
+        # 免 admin 可读（check-runs annotations 上限每步 10 条，故 emit 严格限量）。
+        # set +e 保证 emit 失败不会吞掉真实的 playwright 退出码（pipefail 取真实码）。
         run: |
+          set -o pipefail
           cd tests/e2e
-          pnpm exec playwright test
+          set +e
+          # 注意：已 cd 进 tests/e2e，trace 文件名是相对当前目录的 e2e.log
+          # （artifact 收集用仓库根的 tests/e2e/e2e.log，勿写成 tests/e2e/e2e.log，那会落到
+          #   tests/e2e/tests/e2e/e2e.log 并因目录不存在而失败）。
+          pnpm exec playwright test 2>&1 | tee e2e.log
+          rc=${PIPESTATUS[0]}
+          set -e
+          if [ "${rc}" -ne 0 ]; then
+            emit() { sed -e 's/%/%25/g' -e 's/\r//g' | while IFS= read -r line; do echo "::error::${line}"; done; }
+            {
+              echo "playwright exit=${rc}"
+              [ -f .e2e-status.json ] && python3 -c "import json;d=json.load(open('.e2e-status.json'));print('preflight decision=',d.get('decision'),'reasons=',d.get('reasons'))" || echo "无 .e2e-status.json（preflight 未跑通 → global-setup crash 早于 preflight）"
+              grep -a -E 'Error|error:|✘|failed|Timeout|throw|E2E_AUTH_AUTOSEED|preflight FAIL|STATUS_FILE_MISSING' e2e.log | grep -av '^\s*$' | head -n 8
+            } | emit
+          fi
+          exit "${rc}"
       - name: 失败时把 up.log 尾部发成 annotation + step summary
         if: failure()
         # L228：CI 原始日志与 artifact 下载都要 admin/token，但 check-run annotation 与
         # step summary 免 token 可读（REST /check-runs/<id>/annotations、run 页面 HTML）。
         # 因此把起栈失败的尾部直接发成 annotation（每步上限 10 条 error）。
+        # L230：step9（playwright）失败时若 up.log 不存在，本步**不得 exit 1** ——
+        # 否则它会自己产生一条与真因无关的 failure（L229 实测：step9 与 step10 同时红，
+        # 真因被自己的诊断步骤掩盖）。无 up.log 时安静返回 0（诊断责任在 step9 自身）。
         run: |
           if [ ! -f tests/e2e/up.log ]; then
-            echo "::error::tests/e2e/up.log 不存在 —— 起栈步骤未执行或未生成 trace"
+            echo "::notice::tests/e2e/up.log 不存在 —— 起栈步骤未执行或未生成 trace（诊断见 step9 自身 annotation）"
             exit 0
           fi
           {
@@ -492,6 +515,7 @@ jobs:
             tests/e2e/playwright-report/
             tests/e2e/test-results/
             tests/e2e/up.log
+            tests/e2e/e2e.log
             tests/e2e/stack.log
           if-no-files-found: warn
       - name: 关栈
