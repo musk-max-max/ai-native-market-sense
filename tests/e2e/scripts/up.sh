@@ -132,6 +132,24 @@ done
 if [ "$WAIT_OK" != "1" ]; then
   echo "ERROR: api/web 90s 内未就绪（web=$WEB_HTTP api=$API_HTTP）—— 基础设施失败，不是用例失败。" >&2
   echo "       排查：docker compose ps；api/web 容器日志；端口映射。" >&2
+  # L233：把「宿主为何不可达」自证（免 admin 可读）——端口映射 + 容器内自连 + 宿主侧 ss。
+  echo "--- L233 宿主↔容器连通性诊断 ---"
+  echo "== 端口映射（compose ps ports）=="
+  "${COMPOSE[@]}" ps --format '{{.Name}} {{.Ports}}' 2>/dev/null || true
+  echo "== 容器内自连（api 容器自己打自己 /healthz）=="
+  "${COMPOSE[@]}" exec -T api node -e "fetch('http://127.0.0.1:8080/healthz').then(r=>{console.log('api self healthz',r.status);process.exit(r.ok?0:1)}).catch(e=>{console.log('api self FAIL',e.message);process.exit(1)})" 2>&1 || true
+  "${COMPOSE[@]}" exec -T web node -e "fetch('http://127.0.0.1:3000/healthz').then(r=>{console.log('web self healthz',r.status);process.exit(r.ok?0:1)}).catch(e=>{console.log('web self FAIL',e.message);process.exit(1)})" 2>&1 || true
+  echo "== 宿主侧端口监听（ss/重试 nc）=="
+  (ss -ltnp 2>/dev/null | grep -E ':3000|:8081' || true)
+  echo "== 宿主→容器 直连测试（3 秒超时，重试一次）=="
+  for i in 1 2; do
+    echo "-- 第 ${i} 次：web /healthz --"
+    curl -sv --max-time 3 "${E2E_WEB_URL:-http://127.0.0.1:3000}/healthz" 2>&1 | tail -5
+    echo "-- 第 ${i} 次：api /healthz --"
+    curl -sv --max-time 3 "${E2E_API_URL:-http://127.0.0.1:8081}/healthz" 2>&1 | tail -5
+    sleep 1
+  done
+  echo "--- L233 诊断结束 ---"
   exit 2
 fi
 
