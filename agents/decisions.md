@@ -2806,3 +2806,11 @@ Open objectives: ①H3 正式回签 f58 前端快照（A7 已发）②H3 回签�
 - **修复**（up.sh L233 自证段）：按证据优先重排并压进每步 10 条 annotation 上限——①`compose config` 输出 api/web/replay 的 ports/network_mode/networks（merged 后，Python yaml 解析）②`docker inspect NetworkSettings.Ports`（实际绑定）③`compose ps ports`（docker 视角）。去掉已三次定论的自连/直连/ss 噪声（自连 200 无需再证）。step10 诊断改**全 fail-open**（run 体整体 `|| true`）：纯诊断步自身永不 exit 1（L236 实测：本步红但 emit 零输出，pipefail 把内部小败抬成 step failure，却一个诊断字节都没发，反而多一条无关 failure）。
 - **本地验证**：up.sh -n OK、ci.yml YAML OK。
 - **教训（延续 L236）**：annotation 是 step 级 10 条上限，不是 job 级——但**诊断步自身**（step10）的 emit 内容仍可能因本步内部 pipefail 小败而一个都不发；诊断步必须 fail-open（`|| true` 包体），且失败证据应由**真失败步骤**（step8）直接 emit。
+
+## L238 — daemon 侧端口绑定证据（L0 亲跑，2026-12-29）
+
+- **L237 实测**（run 52342272976）：① `compose config` merged 后 api/web/replay 的 ports **全在**（host_ip 127.0.0.1，target 8080/3000/18080，published 8081/3000/18081）——**repo 配置没问题**；② `docker inspect NetworkSettings.Ports` = **{}**（api、web 都是）——**daemon 实际一个端口都没绑**；③ `compose ps` PORTS 列空——印证。即：**配置声明了、daemon 没发布**。容器内自连全 200（L236 已证），排除容器内崩溃。
+- **fork 点**：`HostConfig.PortBindings`（daemon 是否**收到**发布规格）vs `NetworkSettings.Ports`（**运行时**绑定）。GH runner 常见根因：dockerd `--iptables=false` 令 `-p` 静默 no-op。
+- **修复**（up.sh L233 自证段）：加 ④`HostConfig.PortBindings` ⑤`docker info`（iptables/rootless/bridge）⑥容器网络 IPAM（app-net 是否真分配地址）。函数 `diag_port_bind` 定义**前移**到轮询块前（bash 逐行执行——原定义在 `exit 2` 之后，调用时未定义=静默失败，诊断白写）。
+- **本地验证**：up.sh -n OK。
+- **待续**：本轮（L238）证据若显示 HostConfig.PortBindings 空/iptables false，则根因在 runner dockerd 配置，非 repo——需在 CI 里改为不依赖宿主发布端口的连通策略（如容器网络内直连，或起栈后从容器 exec 打探针），或修 runner dockerd（无权）。若 HostConfig 有绑定但 NetworkSettings 空，则是 daemon bridge 建立失败。
