@@ -36,7 +36,6 @@ async function ensureAuthToken() {
 }
 
 export default async function globalSetup() {
-  await ensureAuthToken();
   if (process.env.E2E_SKIP_PREFLIGHT === '1') {
     // Lead 2026-11-04：bypass 必须留下显式 READY 状态，否则 harness 读不到文件会静默 skip 全部用例。
     const statusFile = process.env.E2E_STATUS_FILE || path.join(E2E_DIR, '.e2e-status.json');
@@ -64,14 +63,26 @@ export default async function globalSetup() {
       checks: [],
     }, null, 2) + '\n', 'utf8');
     console.warn(`[global-setup] E2E_SKIP_PREFLIGHT=1：已写 READY（bypass）到 ${statusFile}；replay ready=${replay.ready}`);
+    await ensureAuthToken();
     return;
   }
+  // L231：preflight 必须**先**于 ensureAuthToken 跑。L230 实测：栈 DOWN 时 autoseed 的
+  // register/login 直接 Connection refused → global-setup throw → playwright exit 1，
+  // 真因（栈没起来）被掩盖成「seed 失败」。先读 preflight 状态文件：仅 READY 才需要 auth；
+  // SKIP/FAIL 交给 harness guard() 处理，不在这里硬崩（SKIP=环境未就绪应 skip 而非 fail）。
+  const statusFile = process.env.E2E_STATUS_FILE || path.join(E2E_DIR, '.e2e-status.json');
   const result = spawnSync(
     process.env.E2E_PYTHON || 'python3',
-    [path.join(E2E_DIR, 'scripts', 'preflight.py'), '--json', process.env.E2E_STATUS_FILE || path.join(E2E_DIR, '.e2e-status.json')],
+    [path.join(E2E_DIR, 'scripts', 'preflight.py'), '--json', statusFile],
     { stdio: 'inherit', timeout: 120000 },
   );
   if (result.status === 1) {
     throw new Error('preflight FAIL：E2E 资产/配置有缺陷，见上方输出与 .e2e-status.json');
+  }
+  const status = JSON.parse(fs.readFileSync(statusFile, 'utf8'));
+  if (status.decision === 'READY') {
+    await ensureAuthToken();
+  } else {
+    console.warn(`[global-setup] preflight decision=${status.decision}（${(status.reasons || []).join(' | ')}）—— 跳过 auth autoseed，用例由 guard() 处理`);
   }
 }

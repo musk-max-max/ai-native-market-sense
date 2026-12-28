@@ -127,6 +127,14 @@ if [ "$PREFLIGHT_RC" -eq 1 ]; then
 fi
 if [ "$PREFLIGHT_RC" -eq 78 ]; then
   echo "WARN: preflight SKIP —— 栈已起，但数据/实现未就绪，E2E 用例会 skip（不是 pass）。" >&2
+  # L231：ENV_STACK_DOWN 不是「数据/实现未就绪」的 WARN，而是基础设施**没起来**。
+  # 它意味着 api/web 从宿主机不可达（L230 实测：up.sh exit 0 但 step9 全部 Connection refused）。
+  # 必须在此让 up.sh 非零，否则 CI step8 绿、step9 红，且真因被「continue-on-error」吞掉。
+  if grep -q "ENV_STACK_DOWN" .e2e-status.json 2>/dev/null; then
+    echo "ERROR: preflight ENV_STACK_DOWN —— 真栈未就绪（需 docker compose up）；这是基础设施失败，不是用例失败。" >&2
+    echo "       排查：docker compose ps；容器健康状态；api/web 端口映射；见 stack.log。" >&2
+    exit 2
+  fi
 fi
 
 echo

@@ -506,6 +506,18 @@ jobs:
         run: |
           cd tests/e2e
           docker compose -p "${E2E_COMPOSE_PROJECT:-market-sense-e2e}" -f docker-compose.yml logs --no-color --tail=300 > stack.log || true
+          # L231：把「栈为什么没起来」自证成 annotation（免 admin 可读）——容器状态 + 关键服务日志。
+          emit() { sed -e 's/%/%25/g' -e 's/\r//g' | while IFS= read -r line; do echo "::error::${line}"; done; }
+          {
+            echo '--- docker compose ps ---'
+            docker compose -p "${E2E_COMPOSE_PROJECT:-market-sense-e2e}" -f docker-compose.yml ps --all || true
+            echo '--- api 日志（尾部 15 行）---'
+            docker compose -p "${E2E_COMPOSE_PROJECT:-market-sense-e2e}" -f docker-compose.yml logs api --no-color --tail=15 2>/dev/null || true
+            echo '--- web 日志（尾部 15 行）---'
+            docker compose -p "${E2E_COMPOSE_PROJECT:-market-sense-e2e}" -f docker-compose.yml logs web --no-color --tail=15 2>/dev/null || true
+            echo '--- 关键容器状态 ---'
+            docker compose -p "${E2E_COMPOSE_PROJECT:-market-sense-e2e}" -f docker-compose.yml ps --format '{{.Name}} {{.State}} {{.Health}}' 2>/dev/null || true
+          } | emit
       - uses: actions/upload-artifact@v4
         if: always()
         with:
