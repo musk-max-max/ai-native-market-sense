@@ -137,20 +137,30 @@ if [ "$WAIT_OK" != "1" ]; then
   # annotation 上限/被 step11 容器 dump 挤掉而不可见——L234/L235 两轮实测均如此）。
   # 每行 ::error:: 都会被 GitHub 捕获为 step8 的 annotation，不依赖 step10/step11。
   echo "--- L233 宿主↔容器连通性诊断 ---"
+  # L237：按「证据优先」重排并压缩到 annotation 上限内（每步 10 条）。
+  # L236 实测：容器内自连全 200（api/web 打自己健康），但 {{.Ports}} 与 compose ps 的
+  # PORTS 列对**所有**容器（含 tushare-replay 的 18081）都是空 —— 发布端口根本没建出来。
+  # 三种候选根因须靠数据区分：①compose config 丢了 ports（repo 问题）②docker 没发布
+  # （daemon 问题）③bridge/iptables 断（网络问题）。因此只发这三组证据，去掉已证三次的
+  # 自连/直连/ss 噪声（自连 200 已定论，无需再证）。
   err() { sed -e 's/%/%25/g' -e 's/\r//g' | while IFS= read -r line; do [ -n "$line" ] && echo "::error::${line}"; done; }
   {
-    echo "== 端口映射（compose ps ports）=="
-    "${COMPOSE[@]}" ps --format '{{.Name}} {{.Ports}}' 2>/dev/null || true
-    echo "== 容器内自连（api/web 打自己 /healthz）=="
-    "${COMPOSE[@]}" exec -T api node -e "fetch('http://127.0.0.1:8080/healthz').then(r=>{console.log('api self healthz',r.status);process.exit(r.ok?0:1)}).catch(e=>{console.log('api self FAIL',e.message);process.exit(1)})" 2>&1 || true
-    "${COMPOSE[@]}" exec -T web node -e "fetch('http://127.0.0.1:3000/healthz').then(r=>{console.log('web self healthz',r.status);process.exit(r.ok?0:1)}).catch(e=>{console.log('web self FAIL',e.message);process.exit(1)})" 2>&1 || true
-    echo "== 宿主侧端口监听（ss）=="
-    (ss -ltnp 2>/dev/null | grep -E ':3000|:8081' || echo "ss: 3000/8081 无监听") 
-    echo "== 宿主→容器 直连（curl -v，一次）=="
-    echo "-- web /healthz --"
-    curl -sv --max-time 3 "${E2E_WEB_URL:-http://127.0.0.1:3000}/healthz" 2>&1 | tail -4 || true
-    echo "-- api /healthz --"
-    curl -sv --max-time 3 "${E2E_API_URL:-http://127.0.0.1:8081}/healthz" 2>&1 | tail -4 || true
+    echo "== ① compose config 端口（api/web/replay，merged 后）=="
+    "${COMPOSE[@]}" config 2>/dev/null | python3 -c "
+import sys,yaml
+d=yaml.safe_load(sys.stdin)
+for s in ('api','web','tushare-replay'):
+    svc=(d.get('services') or {}).get(s,{})
+    print(f\"{s}: ports={svc.get('ports')} network_mode={svc.get('network_mode')} networks={svc.get('networks')}\")
+" 2>/dev/null || true
+    echo "== ② 实际端口绑定（inspect NetworkSettings.Ports）=="
+    for c in api web; do
+      "${COMPOSE[@]}" ps -q "$c" 2>/dev/null | while IFS= read -r cid; do
+        [ -n "$cid" ] && docker inspect "$cid" --format "{{.Name}} {{json .NetworkSettings.Ports}}" 2>/dev/null || true
+      done || true
+    done
+    echo "== ③ compose ps ports（docker 视角）=="
+    "${COMPOSE[@]}" ps --format '{{.Name}} {{.Ports}}' 2>/dev/null | grep -E 'api|web|replay' || true
   } | err
   echo "--- L233 诊断结束 ---"
   exit 2

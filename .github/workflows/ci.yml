@@ -468,43 +468,42 @@ jobs:
             echo "::notice::tests/e2e/up.log 不存在 —— 起栈步骤未执行或未生成 trace（诊断见 step9 自身 annotation）"
             exit 0
           fi
+          # L237：本步纯诊断，任何内部失败都不得让它自己 exit 1（L236 实测：本步红、
+          # 但 emit 零输出——失败发生在 emit 之前/之中且被 pipefail 抬成 step 失败，却
+          # 一个诊断字节都没发出来，反而多一条与真因无关的 failure）。
+          # 整个 run 体包进 `|| true`，诊断输出尽量发，发不出就安静退出 0。
           {
-            echo '### 起栈失败：tests/e2e/up.log 尾部'
-            echo ''
-            echo '```'
-            tail -n 60 tests/e2e/up.log
-            echo '```'
-            echo '### .state 中间产物'
-            echo ''
-            for f in tests/e2e/.state/*.json; do
-              [ -f "$f" ] || continue
-              echo "- \`$(basename "$f")\`"
-              echo '```json'
-              head -c 1200 "$f"
+            {
+              echo '### 起栈失败：tests/e2e/up.log 尾部'
+              echo ''
               echo '```'
-            done
-          } >> "$GITHUB_STEP_SUMMARY"
-          # annotation 每步上限 10 条，而 bash -x 的尾部全是 `+ '[' ... ']'` 之类噪声，
-          # 真正有用的「走到哪一步 / 第一个 ERROR」会被挤掉（L228 首轮实测）。
-          # 因此发「进度标记 + 首个 ERROR + 尾部 2 行」的摘要，而不是裸 tail。
-          emit() { sed -e 's/%/%25/g' -e 's/\r//g' | while IFS= read -r line; do echo "::error::${line}"; done; }
-          {
-            echo '--- 进度（==> 标记）---'
-            grep -a '^==> ' tests/e2e/up.log | tail -n 4 || true
-            echo '--- 首个 ERROR ---'
-            grep -a -m 3 -E '^ERROR|ERROR:|Traceback|error:' tests/e2e/up.log || true
-            # L233：宿主↔容器连通性自证段（轮询超时后的诊断输出）——这是本轮最可能有信息的块，
-            # 必须优先发；否则被「进度+首个 ERROR」挤掉（L233 实测：annotations 只到 step11 的容器 dump，
-            # up.log 里的 L233 段一个字符都没发出来）。
-            echo '--- L233 连通性自证段 ---'
-            awk '/--- L233 宿主↔容器连通性诊断 ---/{f=1} /--- L233 诊断结束 ---/{f=0} f' tests/e2e/up.log | grep -av '^+ ' | head -n 40 || true
-            echo '--- 失败步骤输出 ---'
-            (grep -a -n '^==> seed 第' tests/e2e/up.log | tail -n 1 | cut -d: -f1 || true) | while IFS= read -r ln; do
-              [ -n "$ln" ] && tail -n +"$ln" tests/e2e/up.log | grep -av '^+ ' | head -n 12 || true
-            done || true
-            echo '--- 尾部 ---'
-            tail -n 2 tests/e2e/up.log || true
-          } | emit
+              tail -n 60 tests/e2e/up.log
+              echo '```'
+              echo '### .state 中间产物'
+              echo ''
+              for f in tests/e2e/.state/*.json; do
+                [ -f "$f" ] || continue
+                echo "- \`$(basename "$f")\`"
+                echo '```json'
+                head -c 1200 "$f"
+                echo '```'
+              done
+            } >> "$GITHUB_STEP_SUMMARY" || true
+            # annotation 每步上限 10 条，而 bash -x 的尾部全是 `+ '[' ... ']'` 之类噪声，
+            # 真正有用的「走到哪一步 / 第一个 ERROR」会被挤掉（L228 首轮实测）。
+            # 因此发「进度标记 + 首个 ERROR + 尾部 2 行」的摘要，而不是裸 tail。
+            emit() { sed -e 's/%/%25/g' -e 's/\r//g' | while IFS= read -r line; do echo "::error::${line}"; done; }
+            {
+              echo '--- 进度（==> 标记）---'
+              grep -a '^==> ' tests/e2e/up.log | tail -n 4 || true
+              echo '--- 首个 ERROR ---'
+              grep -a -m 3 -E '^ERROR|ERROR:|Traceback|error:' tests/e2e/up.log || true
+              echo '--- L233 连通性自证段 ---'
+              awk '/--- L233 宿主↔容器连通性诊断 ---/{f=1} /--- L233 诊断结束 ---/{f=0} f' tests/e2e/up.log | grep -av '^+ ' | head -n 40 || true
+              echo '--- 尾部 ---'
+              tail -n 2 tests/e2e/up.log || true
+            } | emit
+          } || true
       - name: 失败时转储栈日志
         if: failure()
         run: |
