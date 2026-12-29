@@ -50,3 +50,34 @@ def test_limit_status_bse_threshold_30() -> None:
 def test_limit_status_missing_data_fail_closed() -> None:
     # 数据缺失归 NONE，不臆断
     assert _limit_status_for("SSE:600519", None) == LimitStatus.NONE
+
+
+def test_health_no_extra_quota_without_cache() -> None:
+    """health() 不额外消耗配额：无缓存时返回 unavailable，不触发网络拉取。
+
+    ports.py:69 契约：适配器不得为探测健康额外消耗配额。这里用假时钟断言
+    health() 不会调用 _fetch_snapshot（无缓存 → 直接 unavailable，而非尝试拉取）。
+    """
+    from datetime import datetime, timezone
+
+    from market_ingest.adapters.akshare.adapter import AkshareAdapter
+
+    adapter = AkshareAdapter(clock=lambda: datetime(2026, 12, 29, 9, 0, tzinfo=timezone.utc))
+    health = adapter.health()
+    assert health.available is False
+    assert "no snapshot yet" in health.detail
+
+
+def test_health_reflects_cache_after_fetch() -> None:
+    """有缓存时 health() 回显最近一次结果（不重新拉取）。"""
+    from datetime import datetime, timezone
+
+    from market_ingest.adapters.akshare.adapter import AkshareAdapter
+
+    adapter = AkshareAdapter(clock=lambda: datetime(2026, 12, 29, 9, 0, tzinfo=timezone.utc))
+    # 手动注入缓存（不触发网络），模拟 list_realtime_quotes 已成功
+    adapter._snapshot_cache = []
+    adapter._snapshot_at = datetime(2026, 12, 29, 8, 59, tzinfo=timezone.utc)
+    health = adapter.health()
+    assert health.available is True
+    assert "0 instruments (cached)" in health.detail

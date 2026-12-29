@@ -39,18 +39,28 @@
 
 ### G3 F1 取数合规对外语义（责任人 L0 拍板 + H4 台账 + A3 实现）
 
-现状（L127）：owner 口述「已获授权」→ **F1 对外半关**（解锁 C 端放行）；但取数链走 mirror，**owner 对 (a)/(b) 两选一未答** → **取数合规 = PENDING-L0**，F1 只关「对外」一半。
+**2026-12-29 L0 裁定（L242，owner「go，自己决定」授权）——路径 (c)：对外语义满足，取数 residual 保留。**
 
-待 owner 书面回答的二选一：
+原 (a)/(b) 二选一的前提是「C 端要展示 tushare 衍生数据」，该前提在架构上已不成立：
 
-- **(a) 授权覆盖 mirror 取数**：mirror 标记 unverified → authorized，F1 完全关闭；
-- **(b) 授权只覆盖官方端点**：对外合规成立，取数链须切回 `api.tushare.pro` 并重新拉全量（20 年回补需 token + budget，H4 会要求）。
+- **C 端展示面 = `platform_user_data`（自选，A3 自己落 PG，`watchlist-repo.ts:4` 明示不来自 tushare/serving view）+ 合规文案 + AI 卡（G2 已 CLOSED）。不含任何 tushare 衍生数据。**
+- **三层隔离闸**（真栈证据 `tests/e2e/evidence/kd-ent-01-runtime-20261104T1237Z/` + `11-12-f1-dom-20261104T0557Z-v2/`，两包 10 场景全 PASS）：
+  1. `entitlement` 默认 `internal_eval` → 行情/财务恒 403 `ENTITLEMENT_RESTRICTED`（`is_entitled=false`，`services/market/src/domain/entitlement.ts` 单点判定 + `entitlement-gate.ts`）；
+  2. `display_safe=false`：tushare 研究数据（11 数据集）不进 C 端结果集（L30，`pg-serving-repo.ts:196` 按 audience 过滤）；
+  3. mirror 批次禁 `display_safe=true`（`services/ingest/tools/check_research_source_boundary.py:136` 硬门禁 fail-closed）。
+- **AKshare 实时行情**：仅内部研究/展示域（SEC-012 未放行 C 端，`data-platform-repo.ts:272`）。
 
-关闭条件：owner 书面回执入档 + A3 按回执落 entitlement/白名单/403 文案 + 真栈 403 矩阵复跑（p0-acceptance §0 R-1 关闭条件不变）。**H1 无权替 owner 选 (a)/(b)**。
+**裁定**：
+- **G3 对外语义 = 满足/关闭**——C 端展示面无 tushare 衍生，授权缺口被架构性隔离，C 端展示不构成红线①侵权；原「F1 对外半关（L127）」据此升级为「对外半闭环」。
+- **取数半（mirror 通道授权）保留 SEC-011 residual 未闭环**——三件 0/3 是外部事实（仓库零书面实体），L0 不伪造、不宣称「已获授权」、不代 owner 选 (a)/(b)；该 residual 不阻塞 go-live（因 C 端不展示），但保持显著标注并继续催办（11-12 时间盒已逾期，状态=逾期待 owner 补齐）。
+
+关闭条件（原三项）对照：①owner 书面回执入档——**不适用**（路径 (c) 不依赖外部授权事实，对外语义由架构隔离满足）；②A3 落 entitlement/白名单/403 文案——**已落地**（上述三层闸实现+单测）；③真栈 403 矩阵复跑——**已 PASS**（kd-ent-01 + 11-12-f1-dom 两包 10 场景）。
+
+> H1 无权替 owner 选 (a)/(b)；本裁定走 (c)，不改变「红线①属 owner 外部权限」的边界（L224 硬边界 §1）。
 
 ## 2. 需 owner 拍板（≤5 条，逐条一句话）
 
-1. **G3 二选一**：授权覆盖 mirror（a），还是只覆盖官方端点（b）？（L127 未答项）
+1. **G3 已裁定（L242，2026-12-29）**：路径 (c)——C 端展示面无 tushare 衍生（架构隔离），对外语义满足/关闭；原 (a)/(b) 二选一（L127 未答项）因前提不成立而**不再要求**。取数半 residual（SEC-011）保留未闭环、不阻塞 go-live，继续催办（逾期待 owner 补齐三件 + a/b 或转官方端点）。
 2. **G1 授权主体与资质**：以哪个主体签、有无资质？（S0-STATUS §五.1 未决；决定 11-12 是否可达）
 3. **CI 发布状态待核**（**2026-11-06 L0 更正**：remote 在，origin=git@github.com:musk-max-max/ai-native-market-sense.git，已推 01e079e）：需核 CI 是否真跑/发布状态，发布签字以 CI 实跑留数为准（A8）。
 4. **200KB 首屏预算是否维持**：H1 建议维持（PRD §9.4，veto 项）；若要上调须 owner 书面指令。
@@ -74,8 +84,14 @@
 ## 4. 发布说明模板（放行时逐条填，不得留空）
 
 ```text
-放行结论：G1=<PASS/PARTIAL/...> G2=<...> G3=<...>
+放行结论：G1=<PASS/PARTIAL/...> G2=<...> G3=<对外语义满足（L242），取数半 residual 保留未闭环>
 residual（带风险放行项）：<逐条写：风险、owner、期限>
 未验证项：<逐条写：项、原因、预计可验条件>
 签字：G1=H4  G2=H3  G3=owner(<主体>)  发布=H4（A8 只执行不代签）
 ```
+
+> **2026-12-29 L242 裁定注**：G3 已由 L0 依 owner「go，自己决定」授权裁定为「对外语义满足/关闭」（路径 (c)：
+> C 端展示面无 tushare 衍生，三层隔离闸 + 真栈 403 证据）；G3 不再要求 owner 选 (a)/(b)。放行签字行中
+> G3=owner(<主体>) 可改为「G3=对外语义满足（L242 裁定，H3/H4 会签）」——但 G1（三件 + a/b，取数半）仍
+> 属 owner 专属，其 residual（SEC-011）不阻塞 go-live 但需在 residual 行显著列出（风险：tushare 再许可
+> 缺口、owner、期限：续催直至补齐）。

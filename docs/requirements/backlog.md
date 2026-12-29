@@ -22,12 +22,14 @@
 
 ## P1（本轮主线剩余；验收现状见 `p1-acceptance-2026-11-06.md`）
 
-### P1-4 antd 全家桶引入 —— **PENDING-owner**（阻塞：package.json 须 owner 确认）
+### P1-4 antd 全家桶引入 —— **CLOSED（L243 裁定：不引入，延迟至有明确表单/Picker 需求）**
 
 | 尾项 | 现状 | 下一步 | 责任 |
 | --- | --- | --- | --- |
-| **antd 待 owner 确认 package.json** | 两 package.json 无 antd/antd-mobile（2026-11-06 核）；M1 映射+token 方案已出（`packages/design-tokens/` 预生成产物） | H2 评估单（ADR-009，task-2 在途）→ **owner 确认** → A6 落地（h5 加 antd-mobile 5.43.x、console 加 antd 5.29.x，以评估单为准） | H2 → owner → A6 |
-| AC-P14-1..7 | 未开工（预期） | 落地后必跑：`check-budget.mjs` 复测（基线 83.7KB gzip，**200KB 不上调，H1 veto**）、`check-testids.mjs`、§9.2 三条对照、Console 不退化断言 | A6 / A8 / A7 |
+| **antd 全家桶** | 两 package.json 无 antd/antd-mobile（2026-11-06 核）；M1 映射 59 条 + token 方案已出（`packages/design-tokens/` 预生成产物）；H2 ADR-009 评估（2026-11-06 17:41） | **L243 裁定（2026-12-29，owner「go，自己决定」授权）：不引入**——h5 全量 268KB>200KB 硬红线⑥必破（按需需 shim 技术债+根导入不可摇）；console 自建设计系统 806 行已完整覆盖 Table/Form/Modal + P1-6 契约适配已落地（不动 UI）；收益（维护优化）< 成本（迁移 7 页+验收 8 条+回归+契约风险）。**延迟至出现明确表单/Picker 需求**，届时按 ADR-009 落地前置 4 条（owner 确认→spike→A7 回归→H2 复核） | L0 裁定（ADR-009 §4 优先方案=不引入） |
+| AC-P14-1..7 | **不适用（组件库未引入）**——自建 TabBar 现 120/200KB gzip PASS；若未来引入则复测 | 组件库不引入 → AC-P14 系列无验收对象；token 集成（S2）独立另列 | A6 / A8 / A7 |
+
+> **token 集成（S2）独立可推进**：`tokens.css` 切 `@market-sense/design-tokens/dist/tokens.css` + 深色选择器统一到 `html[data-prefers-color-scheme='dark']`，纯 CSS 零 JS 预算，改善对比度（contrast-report 46/46 pass）+ 消除深色错位——不依赖 antd，作独立合规改进另列（非 P1-4 范围）。
 
 ### P1-5 C 端 5 tab + `/ai` + `/me` 页面壳 —— **PARTIAL**（实现 PASS，证据 PENDING）
 
@@ -47,11 +49,11 @@
 | 合规审计 openapi 契约缺口（`contracts/` 无审计契约） | 缺口（prd-v2 §10.3 前置） | H2 定契约 → A4 实现；缺口关闭前该子项记「未验证+原因」 | H2 → A4 |
 | 审批留痕不退化断言（AC-P16-6：审计表列序/分页、human/agent 区分、DoubleConfirm 两步、Modal 顶部 DiffViewer） | 单测覆盖状态机/锁定项；UI 断言未出 | `pnpm -C web/console test` 扩展 + e2e | A6 / A7 |
 
-### P1-7 行情/基本面真实数据 + as_of 口径 —— **PENDING-A1/A3**（BOARD 阻塞 #4：价格仍是 fixture）
+### P1-7 行情/基本面真实数据 + as_of 口径 —— **PARTIAL**（AKshare 依赖已落地；无 fixture 兜底工程口已真实化，证据待出）
 
 | 尾项 | 现状 | 下一步 | 责任 |
 | --- | --- | --- | --- |
-| AKshare 依赖落地（AC-P17-6） | `python3 -c "import akshare"` = ModuleNotFoundError | A1 落 pin 可安装，或定案 mirror 适配器并写进报告 | A1 |
+| AKshare 依赖落地（AC-P17-6） | **已落地（2026-12-29，L244）**：`.akvenv`（--system-site-packages 复用 pandas）+ `akshare==1.20.98` 安装，`import akshare` OK；`adapters/akshare/requirements.txt` 已有 `akshare>=1.20`；`.gitignore` 加 `.akvenv/`；adapter 单测 7 passed（含 health 不额外消耗配额 + 缓存行为）；README 新增安装/运行/测试说明。**网络实测**：`list_realtime_quotes()` 返回 `SourceUnavailableError`（东方财富 push2 限流 `Push2RateLimitError`）——**源不可达时 fail-closed 正确，不返回脏数据**；待网络恢复/限流窗口过后可复跑成功。 | 依赖已装（venv 不入库）；适配器 + 单测 + README 已提交 | A1 ✅ |
 | 无 fixture 兜底 + as_of 严格批次 + 403 顺序（AC-P17-1..3） | 工程口已真实化（pg-serving-repo 取数、as_of 取自行值），证据未出 | A3 单测三态 + 间隔请求断言 + spy 顺序 | A3 |
 | golden 30/30 + bars 溯源（AC-P17-4）、限流降级（AC-P17-5） | 待复跑留数 | A2/A3 按既有命令输出 | A2 / A3 |
 

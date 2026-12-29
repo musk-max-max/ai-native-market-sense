@@ -1,8 +1,9 @@
 # 高危漏洞与安全缺口登记（A9，只读结论）
 
-> ⚠️ **未闭环显著标注（2026-11-06 H4 复核）**：**F1 取数合规 residual = 厂商法律授权缺口——无 tuaremax.top 书面
-> 转售授权，未闭环**（P0 阻塞 C 端商用上线，release-blocking）。登记条目见 §1/§11 **SEC-011**；
-> 台账 `../compliance/tushare-authorization-ledger.md`（三件 0/3，11-12 到期）。
+> ⚠️ **未闭环显著标注（2026-11-06 H4 复核；2026-12-29 L0 L242 复核更新）**：**F1 取数合规 residual = 厂商法律授权缺口——无 tuaremax.top 书面
+> 转售授权，未闭环**（**对外语义已由 L242 裁定满足——C 端展示面无 tushare 衍生，架构隔离，该 residual 不再阻塞 go-live**；
+> 取数半仍逾期未闭环，继续催办）。登记条目见 §1/§11 **SEC-011**；
+> 台账 `../compliance/tushare-authorization-ledger.md`（三件 0/3，11-12 到期已逾期）。
 > **禁止写法：「已获授权」「已解决」「合规」**；允许写法见台账 §2。在 SEC-011 闭环前，本登记任何「PASS/CLOSED」
 > 均不得被引用为「取数合规已解决」。
 >
@@ -30,7 +31,7 @@
 | SEC-008 | 默认端点 `http://api.tushare.pro` 明文 + transport 无 TLS/证书校验，token 在 POST body 明文出网 | P2 High | —（H4 2026-11-06 新增） | A1 修 / H4 复核 | **OPEN（§10.2）** |
 | SEC-009 | 限流未接线：`TUSHARE_RATE_LIMIT_PER_MIN=200` 全仓无引用，实际按 `quota.calls_per_minute=500`（×0.8=400/min）打 mirror，超其 200/min 声明 | P3 Medium | —（H4 2026-11-06 新增） | A1 修 / H4 复核 | **OPEN（§10.3）** |
 | SEC-010 | 真实 tushare 报文样本 11 文件已入 git（`tests/fixtures/tushare/real-sample-20261105/`），与 L32「不得录真实报文」冲突；`m02923` 授权仅见 commit/README，`agents/decisions.md` 无留痕 | 合规事实（不定级） | —（H4 2026-11-06 新增） | 定性 H3 / 留痕 L0 / 处置 A1 | **OPEN（§10.4）** |
-| **SEC-011** | **F1 取数合规 residual：无 tuaremax.top 书面转售授权 = 厂商法律授权缺口**（三件 0/3：官方书面回复缺、条款全文缺、账号权限表缺；a/b 两问 owner 未答） | 合规事实（不定级）；**P0 阻塞 C 端商用上线（release-blocking）** | 红线①（H4.md §4）/ HANDOFF §4 P0-1/P0-3 | **owner**（三件材料+a/b）→ **H4** 复核归档 / L0 升级 | **🔴 未闭环（§11，11-12 到期）** |
+| **SEC-011** | **F1 取数合规 residual：无 tuaremax.top 书面转售授权 = 厂商法律授权缺口**（三件 0/3：官方书面回复缺、条款全文缺、账号权限表缺；a/b 两问 owner 未答） | 合规事实（不定级）；**对外语义已由 L242（2026-12-29）裁定满足——C 端展示面无 tushare 衍生，架构隔离；该 residual 不再阻塞 go-live（取数半保留未闭环，继续催办）** | 红线①（H4.md §4）/ HANDOFF §4 P0-1/P0-3 | **owner**（三件材料+a/b，逾期未补）→ **H4** 复核归档 / L0 升级 | **🟡 对外语义已满足，取数半未闭环（§11，11-12 已逾期）** |
 | **SEC-012** | **F1 同类 residual：AKshare=爬虫封装东方财富，无上游书面授权**（来源=akshare/东方财富爬取；stock_zh_a_spot_em 5927 只全市场快照 23 字段，适配器 `services/ingest/src/market_ingest/adapters/akshare/`） | 合规事实（不定级）；**C 端实时行情展示放行待 H3/H4 裁**（红线①同源） | L136『事实修正与授权三件』#3（`agents/decisions.md:1604`） | 定性 **H3** / 放行 **H3+H4 裁** / 材料 **owner**（上游授权） | **🔴 未闭环（§12，与三件并列跟踪）** |
 
 > 不在本登记内、且**不因本次复核重开**的两项：L98「④ PASS（L91 内网口径）」（口径本身成立，但须补注：PASS 是
@@ -230,7 +231,10 @@ commit `5ea7e97`（脚本修复）/`9bc29fb`（自证）。
 - **允许写法**：「取数合规=待确认；a/b 未答；mirror 通道 `authorization_status=unverified_third_party`」。
 - **禁止写法**：「已获授权」「已解决」「合规」「内网=自用」（L100：内网≠免授权）。
 - **C 端状态**：维持 `internal_eval` + 403 `EntitlementRestricted`（红线③）；`c_end_display` 翻档须
-  H4+H3+owner 三方门禁（AI 卡 AI-1/2/3 另由 H3 签，签认≠C 端放行）。
+  H4+H3+owner 三方门禁（AI 卡 AI-1/2/3 另由 H3 签，签认≠C 端放行）。**2026-12-29 L242 裁定（路径 (c)）**：
+  C 端展示面 = `platform_user_data`（自选，平台自有）+ 合规文案 + AI 卡（G2 CLOSED），**不含 tushare 衍生**；
+  三层隔离闸（entitlement 恒 403 + `display_safe=false` 过滤 + mirror 批次禁 `display_safe=true`）真栈证据
+  kd-ent-01 + 11-12-f1-dom 两包 10 场景全 PASS → **对外语义满足；该 residual 不阻塞 go-live，取数半保留未闭环**。
 
 ### 11.3 闭环判据（all-of）
 

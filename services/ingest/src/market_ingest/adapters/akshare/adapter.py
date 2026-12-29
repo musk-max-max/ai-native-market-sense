@@ -242,21 +242,22 @@ class AkshareAdapter:
         return None
 
     def health(self) -> SourceHealth:
-        """健康检查：尝试拉取快照，成功即 healthy。"""
+        """健康检查：不额外消耗配额（ports.py:69），回显最近一次调用结果。
+
+        与 tushare/adapter.py:735 同构：基于缓存/最近一次调用，不重新拉取。
+        """
         now = self._clock()
-        try:
-            quotes = self._fetch_snapshot()
+        if self._snapshot_cache is not None and self._snapshot_at is not None:
             return SourceHealth(
                 available=True,
                 checked_at=now,
-                detail=f"akshare_eastmoney: {len(quotes)} instruments",
+                detail=f"akshare_eastmoney: {len(self._snapshot_cache)} instruments (cached)",
             )
-        except Exception as exc:
-            return SourceHealth(
-                available=False,
-                checked_at=now,
-                detail=f"akshare_eastmoney unavailable: {exc}",
-            )
+        return SourceHealth(
+            available=False,
+            checked_at=now,
+            detail="akshare_eastmoney: no snapshot yet (never fetched; call list_realtime_quotes first)",
+        )
 
     # --- 以下方法 AKshare 适配器不支持（历史数据走 tushare） ---
 

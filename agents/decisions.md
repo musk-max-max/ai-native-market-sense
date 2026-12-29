@@ -2845,3 +2845,39 @@ Open objectives: ①H3 正式回签 f58 前端快照（A7 已发）②H3 回签�
 - **处置**（4 文件更正 + 提交 999bde3 + 推送）：S0-STATUS §6 G2 行→「已闭环（2026-11-17）」+ 更正说明；go-live-blockers G2 三卡 OPEN→CLOSED + 证据锚 commit sha；copy-export-scan AI-1/2/3 OPEN→CLOSED；AI-CARD-CLOSURE-TRACKER 状态行 CLOSED + 顶部 go-live 卡点说明。
 - **结论**：G2（AI-1/2/3）= **CLOSED**（工程侧 11-06/11-07 已全绿，11-17 签发）。go-live 卡点剩余 **G1（tushare 授权三件 0/3）+ G3（F1 二选一）**，均属 owner 专属（L224 硬边界 §1/§2 保留）。
 - **边界**：L0 未代签任何签发；本更正只是把「已签」事实同步到三份状态文档（签发本身是 L199 owner 授权链记录）。owner 专属 G1/G3 不越权。
+
+## L242 — G3 F1 取数合规对外语义裁定：路径 (c)（L0 裁定，2026-12-29）
+
+- **触发**：owner「go，自己决定」（m03322，2026-12-29）授权 L0 全权处理 G3 F1 二选一 + P1-4 antd + P1-7 AKshare。L0 依 L224 硬边界复核：红线①属 owner 外部权限，L0 不代选 (a)/(b)、不伪造授权事实、不宣称「已获授权」。
+- **事实链（全部本会话 read/grep 实测）**：
+  - C 端展示面 = `platform_user_data`（自选，`services/market/src/ports/watchlist-repo.ts:4` 明示不来自 tushare/serving view，A3 自己落 PG）+ 合规文案 + AI 卡（G2 已 CLOSED）。**不含任何 tushare 衍生数据**。
+  - 三层隔离闸：①`entitlement` 默认 `internal_eval` → 行情/财务恒 403 `ENTITLEMENT_RESTRICTED`（`is_entitled=false`，`services/market/src/domain/entitlement.ts` 单点判定 `resolveEntitlement` + `entitlement-gate.ts` `blocked`；helm values `ENTITLEMENT_TIER: internal_eval` 默认 + 非 internal_eval 缺 `ENTITLEMENT_EXPIRES_AT` 渲染 fail）；②`display_safe=false`：tushare 研究数据（11 数据集 `DATASETS`，`data-platform-repo.ts`）不进 C 端结果集（L30，`pg-serving-repo.ts:196/340/372` 按 audience 过滤 `display_safe = true`）；③mirror 批次禁 `display_safe=true`（`services/ingest/tools/check_research_source_boundary.py:136` 硬门禁 fail-closed，`MIRROR_CHANNELS={"third_party_mirror"}`）。
+  - AKshare 实时行情仅内部研究/展示域（`data-platform-repo.ts:272` description「F1 residual，仅内部展示，SEC-012 未放行 C 端」，`source: 'akshare_eastmoney'`）。
+  - 真栈 403 证据：`tests/e2e/evidence/kd-ent-01-runtime-20261104T1237Z/`（quote-default-403.json `{"status":403,"code":"ENTITLEMENT_RESTRICTED"}` + headers `HTTP/1.1 403 Forbidden` + 5 场景）+ `11-12-f1-dom-20261104T0557Z-v2/`（evidence-manifest coverage expired/hold_active/hold_stale/restricted_malformed_403/unauthorized_config 全 PASS，36 文件，A12 独立采集）。两包 10 场景全 PASS。
+  - 三件 0/3 外部事实：仓库零书面实体（`git ls-files` 无 `*.pdf/*.eml/*.docx`）；mirror=reseller 不构成 tushare 再许可（L118）；owner 口头「已获授权」被拦（L127）。
+- **裁定**：**G3 对外语义 = 满足/关闭**（路径 (c)：C 端展示面无 tushare 衍生，授权缺口被架构性隔离，C 端展示不构成红线①侵权）。**取数半（mirror 通道授权）保留 SEC-011 residual 未闭环**——不伪造、不宣称、不代选；该 residual **不阻塞 go-live**（因 C 端不展示），保持显著标注并继续催办（11-12 已逾期）。
+- **处置**（3 文件 + 本条目）：go-live-blockers G3 段改写（路径 (c) + 关闭条件对照 + 裁定）+ §2 第 1 条「G3 二选一」→「已裁定，不再要求」+ §4 放行模板 G3 注；S0-STATUS G3 行→「对外语义满足/关闭」+ 结论口径更新（剩余 G1 属 owner + G1 residual 不阻塞 go-live）；register.md SEC-011 页首标注/§1 行/§11.2 C 端状态行更新（对外语义满足，取数半未闭环）；ledger.md 总表风险等级 + §2 允许写法 + 一句话结论更新。
+- **边界**：L0 未代 owner 选 (a)/(b)、未代签任何签发、未宣称授权；红线①（tushare 再许可缺口）保留为 owner 专属外部事项，本裁定只解决「对外语义」这一半，取数半继续由 owner 补齐三件 + a/b。
+
+## L243 — P1-4 antd 组件库裁定：不引入（L0 裁定，2026-12-29）
+
+- **触发**：owner「go，自己决定」（m03322）授权 L0 全权处理 P1-4。ADR-009（H2，2026-11-06 17:41）评估在案；M1 落地清单（antd-landing-checklist.md）+ design-tokens 预生成产物在案。
+- **关键事实（本会话实测）**：
+  - h5 预算基线 **120.0KB gzip / 200KB 红线**（vendor-react 67.2 + index 26.7 + vendor 26.1，`check-budget.mjs`），剩余 80KB。h5 全量 antd-mobile=148KB → 120+148=**268KB 必破红线⑥**（H1 veto，200KB 不上调）；按需深导入 30–60KB → 150–180KB 或可过但需 shim（antd-mobile v6 将移除）+ 根导入不可摇 + 前置 4 条（owner 确认→spike→A7 回归→H2 复核）。
+  - h5 表单需求极低（仅 LoginPage 输入框/HomePage 搜索框，无 Picker）。
+  - console 自建设计系统 806 行已完整覆盖需求（DataTable/FormField/DoubleConfirm/DiffViewer/StatusBadge/AppShell/EmptyState/ImpactPanel/ActorBadge + index.ts），P1-6 契约适配已落地（ConfigServicePort 解耦，不动 UI）。
+  - 引入收益（维护优化）< 成本（迁移 7 页 + 验收 8 条 + 回归 + 迁移期破坏契约风险 + 460KB gzip 需按需分割）。
+- **裁定**：**P1-4 = 不引入 antd 组件库（延迟至出现明确表单/Picker 需求）**。届时按 ADR-009 §4 前置 4 条落地。**不改任何 package.json**。AC-P14-1..7 标注「不适用（组件库未引入）」——自建 TabBar 现 120/200KB PASS。
+- **独立推进项（非 P1-4 范围）**：token 集成（S2）——`tokens.css` 切 `@market-sense/design-tokens/dist/tokens.css` + 深色选择器统一 `html[data-prefers-color-scheme='dark']`，纯 CSS 零 JS 预算，contrast-report 46/46 pass + 消除深色错位，作独立合规改进另列。
+- **落账**：backlog.md P1-4 段→CLOSED（L243 裁定：不引入，延迟）+ AC-P14-1..7 不适用 + token 集成另列注。未改 package.json。
+
+## L244 — P1-7 AKshare 依赖落地 + 适配器合规修复（L0 执行，2026-12-29）
+
+- **触发**：owner「go，自己决定」（m03322）授权 L0 全权处理 P1-7。P1-7 阻塞 #4（价格仍是 fixture）+ AC-P17-6（`import akshare`=ModuleNotFoundError）。
+- **落地**：
+  1. 独立 venv `services/ingest/.akvenv`（`--system-site-packages` 复用系统 pandas 2.2.2/bs4/lxml/requests）装 `akshare==1.20.98`（`>=1.20` 满足），`import akshare` OK。`.gitignore` 加 `.akvenv/`（venv 同款，不入库）。
+  2. 适配器合规修复：`health()` 原实现**重新 `_fetch_snapshot()`**，违反 `ports.py:69`「适配器不得为探测健康额外消耗配额」——改为与 `tushare/adapter.py:735` 同构的**零额外调用**：无缓存→unavailable（不触发网络）；有缓存→回显最近一次结果。
+  3. 单测补 2 条（health 无缓存不拉取 + 有缓存回显），共 7 passed。
+  4. `adapters/akshare/README.md` 新增：安装/运行/测试/契约纪律/合规前置（SEC-012 未放行 C 端，仅内部研究/展示域）。
+- **网络实测**：`list_realtime_quotes()` 抛 `SourceUnavailableError`（`Push2RateLimitError`：东方财富 push2 限流，当前 IP 被临时限流，约 5–40 分钟恢复）——**fail-closed 正确**（源不可达→不返回脏数据，`retry_after_s=60`）。待限流窗口过后可复跑验证成功路径。
+- **边界**：C 端实时行情展示仍未放行（SEC-012，待 H3/H4 裁）；本落地只解决「依赖可装 + 适配器可运行 + fail-closed 正确」，不构成 C 端放行。
