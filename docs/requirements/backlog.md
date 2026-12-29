@@ -11,7 +11,7 @@
 
 | 编号 | 事项 | 现状（2026-11-06） | 关闭条件 / 下一步 | 责任 |
 | --- | --- | --- | --- | --- |
-| P0-1 | G1 tushare 授权三件（书面回复 / 条款文本 / 白名单+来源解耦） | PENDING-H4；①②未入档，③ PARTIAL（mirror `tuaremax.top` 无转售授权 = residual 未闭环）；deadline **11-12** | 三件入档 `security/`；或切回官方端点由①覆盖 + 全量回补 | H4 + owner |
+| P0-1 | G1 tushare 授权三件（书面回复 / 条款文本 / 白名单+来源解耦） | **L245 裁定（2026-12-29 owner 接任）**：官方协议（doc_id=405）排除商业/转让/第三方 → ①未闭环（协议反证）/②已落档（授权反证）/③ PARTIAL（权限表须向 mirror 索取，官方不认现有 token 实测 40101）；取数半 residual（SEC-011）未闭环、不阻塞 go-live；数据半签字=不签（永久性约束） | 唯一继续催办项=向 mirror 索取权限表 + 可展示字段清单（事实缺口，可办） | H4 + owner |
 | **P0-2** | **G2 AI 证据链（AI-1/2/3 签发）** | **三项均不签**（`reviews/compliance/AI-CARD-SIGNOFF-2026-11-06.md`）；闭环判据台账 `reviews/compliance/AI-CARD-CLOSURE-TRACKER-2026-11-06.md` | 证据链顺序（BOARD 唤醒序第一）：**A3**（/v1/ai/* 路由 + `audit.ai_generation_events` 生成/展示留痕）→ **A4**（AuditSink/契约落库）→ **A6+A7**（computed-style/E2E 证据：`ai-as-of` testid 注册、无 as_of 不渲染负例、13px 字号修复清单见 tracker AI3-1）→ **H3** 复核逐卡解除 | A3→A4→A6/A7→H3 |
 | P0-2 证据收件 | E-AI1-01（A3）、E-AI2-01（A6/A11/A12）、E-AI2-02（A7）、E-AI3-01（A6/A7） | E-AI1-01 **在途**；其余 3 件 **未提交** | 证据到件 → H3 逐条对照 tracker「验收口径」列 | 各 owner |
 | P0-3 | G3 F1 取数合规二选一（(a) 授权覆盖 mirror / (b) 只覆盖官方端点） | PENDING-owner：L127/L131 Open⑤ 未答；F1 只关「对外」一半 | owner 书面回执入档 → A3 落 entitlement/白名单/403 文案 → 真栈 403 矩阵复跑 | owner → L0 → A3 |

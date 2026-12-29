@@ -41,7 +41,7 @@
 
 ## 五、等用户决定
 
-1. **11-12 授权主体**：以哪个主体签、有没有资质。→ **仍未决**（2026-12-29 复核：仍是 go-live 卡点 G1，tushare 授权三件 0/3，属 owner；**L242 已裁定 G3 对外语义满足/关闭——C 端展示面无 tushare 衍生，取数半（三件）保留 SEC-011 residual 未闭环、不阻塞 go-live，继续催办**）。
+1. **11-12 授权主体**：以哪个主体签、有没有资质。→ **已决（L245，2026-12-29 owner 接任裁定）**：官方协议（doc_id=405）明文排除商业/转让/第三方（二.5/二.6/二.3/二.4），**三件①/②「补齐」目标不成立**（结构性事实，非待办缺口）；现有 token 实测为 mirror 发放（官方端点 40101 无效），三件③（权限表）须向 mirror 索取。**G1=接受现状 + 不关闭 + 风险受限**；取数半 residual（SEC-011）保留未闭环、不阻塞 go-live（L242）；数据授权半发布签字=不签（永久性约束）。
 2. **是否接 git remote**：不接则 CI 永远「未验证」，H5 不签发布。→ **已决（接）**：`origin` 与 `ecs` 均已配置，origin/main 已推到 `b0499ef`；但**本地 main 领先 32 个提交未推**，见文末 §2026-12 增补。
 
 ## 五、今天新增的裁定（`agents/decisions.md`）
@@ -173,8 +173,8 @@
 
 | 卡点 | 状态 | 归属 |
 |---|---|---|
-| G1 tushare 授权三件 | **0/3，未动**（时间盒 2026-11-12 已逾期） | owner |
+| G1 tushare 授权三件 | **已裁定（L245，2026-12-29 owner 接任）**：官方协议（doc_id=405）排除商业/转让/第三方 → 三件①/②「补齐」目标不成立；三件③（权限表）须向 mirror 索取（官方不认现有 token，实测 40101）。**G1=接受现状 + 不关闭 + 风险受限**；数据授权半发布签字=不签（永久性约束）。 | owner（L0 接任裁定） |
 | G2 AI-1/2/3 | **已闭环（2026-11-17）**：L199 批量签发落账 `docs/compliance/signoff-2026-11-17.md` 第 1/2/3 项 status=approved + signed_by=Mask (001)（owner m07606/m07611 授权代填），证据锚：AI-1 HTTP 16/16 + SSE 32/32 PASS（decisions L139/L144）+ ai tests 42 pass；AI-2/3 computed-style PASS 19/19（commit 7f37a8e）+ 视觉证据 verdict=PASS 19/19（19b94a4）+ 13px 字号修复（9562a04）+ A6 渲染路径（a4b5659）+ fixture absent-state（7012b4f）。**更正说明**：本行 2026-12-18 曾记「工程证据仍缺（ai-as-of testid、无 as_of 不渲染负例、13px 字号）」，经 2026-12-29 复核确认三项均已入库（testids.ts:46 aiAsOf、AiTextSlot.tsx isValidAsOf fail-closed、tokens.css:45 --fs-caption:13px），且 signoff 已批准——该表述为文档过时，特此更正。 | 工程侧→H3 已签（L199） |
-| G3 F1 取数合规 | **对外语义满足/关闭（L242，2026-12-29 裁定路径 (c)）**——C 端展示面无 tushare 衍生（`platform_user_data` 自选 + 合规文案 + AI 卡 G2 CLOSED），三层隔离闸（entitlement 恒 403 `internal_eval` + `display_safe=false` 过滤 + mirror 批次禁 `display_safe=true`）真栈证据 kd-ent-01 + 11-12-f1-dom 两包 10 场景全 PASS；**取数半 residual（SEC-011）保留未闭环、不阻塞 go-live**（三件 0/3 外部事实，L0 不伪造，逾期待 owner 补齐） | L0 已裁定（owner「go，自己决定」授权） |
+| G3 F1 取数合规 | **对外语义满足/关闭（L242，2026-12-29 裁定路径 (c)）**——C 端展示面无 tushare 衍生（`platform_user_data` 自选 + 合规文案 + AI 卡 G2 CLOSED），三层隔离闸（entitlement 恒 403 `internal_eval` + `display_safe=false` 过滤 + mirror 批次禁 `display_safe=true`）真栈证据 kd-ent-01 + 11-12-f1-dom 两包 10 场景全 PASS；**取数半 residual（SEC-011）保留未闭环、不阻塞 go-live**（**L245：结构性**——官方协议排除商业授权，三件①/②不成立；三件③须向 mirror 索取） | L0 已裁定（owner「go，自己决定」授权） |
 
-**结论口径**：S0 仍未完成。工程侧门禁已比 2026-11-04 硬得多（G-CONTRACT/G-DATA 接线、ADR-003 守卫从空转变为实跑、契约 waiver 台账归零、**CI 在真实 runner 上首次全绿**），仓库卫生的两次人类签字已于 2026-12-21 由 L0 依 L224 全权授权落账（L225 续期 allowlist、L227 让 H5 证据 transcript 入仓）。**2026-12-29 复核更正：G2（AI-1/2/3）已于 2026-11-17 闭环（signoff-2026-11-17.md §1/2/3 approved，L199 落账）；G3 对外语义经 L242 裁定满足/关闭（路径 (c)：C 端展示面无 tushare 衍生，架构隔离 + 真栈 403 证据）**；剩余一条 go-live 卡点 G1（tushare 授权三件）属 owner 专属（L224 硬边界 §1 保留，L0 无法代为闭合），且 G1 的 residual（SEC-011）经 L242 确认**不阻塞 go-live**（C 端不展示 tushare 衍生）。
+**结论口径**：S0 仍未完成。工程侧门禁已比 2026-11-04 硬得多（G-CONTRACT/G-DATA 接线、ADR-003 守卫从空转变为实跑、契约 waiver 台账归零、**CI 在真实 runner 上首次全绿**），仓库卫生的两次人类签字已于 2026-12-21 由 L0 依 L224 全权授权落账（L225 续期 allowlist、L227 让 H5 证据 transcript 入仓）。**2026-12-29 复核更正：G2（AI-1/2/3）已于 2026-11-17 闭环（signoff-2026-11-17.md §1/2/3 approved，L199 落账）；G3 对外语义经 L242 裁定满足/关闭（路径 (c)：C 端展示面无 tushare 衍生，架构隔离 + 真栈 403 证据）**；**G1 已于 L245（2026-12-29 owner 接任）裁定「接受现状 + 不关闭 + 风险受限」**——官方协议排除商业授权，三件①/②「补齐」目标不成立（结构性事实，非待办缺口）；三件③（权限表）须向 mirror 索取。G1 的 residual（SEC-011）经 L242 确认**不阻塞 go-live**（C 端不展示 tushare 衍生），数据授权半发布签字=不签（永久性约束）。

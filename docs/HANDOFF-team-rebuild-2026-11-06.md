@@ -119,7 +119,7 @@
 - **H1**：验收口径 `docs/requirements/p1-acceptance-2026-11-06.md`+`backlog.md`+`go-live-blockers.md`（归口）；PRD v2.1.1 已勘误 2 处；remote 在（01e079e）、CI 发布状态待核（A8 核）。
 - **H2**：ADR-001..008；契约 `contracts/*/openapi.yaml`；待办：domains.ts 接入复核、G-03 写路径判定、C-APP-01（PRD §3.11 approval_ref 输入 vs approvals/README 禁手写，A9 倾向删输入框案 b）。
 - **H3**：`reviews/compliance/AI-CARD-CLOSURE-TRACKER-2026-11-06.md`（AI-1 四判据/owner=A3+A4、AI-2 owner=A6+A11·A7、AI-3 owner=A6+A7，均 OPEN）；待办：RT-08 裁定、N4 观察项 4 处 <13px 口径、ai-badge-bg token 冲突（#e63e31 东财红 vs 规格 #0b6357 青绿，M1 提案改青绿）、tracker 行号漂移回填。
-- **H4**：tushare 授权三件 **0/3**（11-12 到期）+ SEC-011 F1 residual + `security/gate/security-half-acceptance-2026-11-12.md`（值班 8 格姓名手机/真实寻呼网关+ack 回执/staging 15min 演练或路径 B owner 书面，任一 OPEN 不签半）；11-09 中期检查无进展 L0 出升级通报。材料清单 `security/compliance/owner-signoff-checklist.md`。
+- **H4**：tushare 授权三件 **L245 裁定后**（2026-12-29：①未闭环（协议反证）/②已落档（授权反证）/③ PARTIAL——权限表须向 mirror 索取；数据半签字=不签（永久性约束））+ SEC-011 F1 residual + `security/gate/security-half-acceptance-2026-11-12.md`（值班 8 格姓名手机/真实寻呼网关+ack 回执/staging 15min 演练或路径 B owner 书面，任一 OPEN 不签半）；11-09 中期检查无进展 L0 出升级通报。材料清单 `security/compliance/owner-signoff-checklist.md`。
 - **M1**：`docs/design/ai-display-visual-acceptance-2026-11-06.md`（不通过，差距=字号/字色/testid）；`design/antd-landing-checklist.md`；token 单源 `packages/design-tokens/tokens.json`；不写 React/TS 实现、不改 package.json。
 - **A1**：取数走 tuaremax mirror；dc_index doc_id=362 / dc_member doc_id=363 已实测 15000 积分可用（`services/ingest/src/market_ingest/adapters/tushare/research.py`）；待办 AKshare 实时行情接 fixture 替换。
 - **A2**：`warehouse/` ODS+17 DWD+serving+23 RES；待办：席位统计派生表、hk_hold 覆盖口径、缺口码 5 个登记。
@@ -134,7 +134,7 @@
 ## 4. 未完成工作（截至 2026-11-06 17:40）
 
 ### P0（阻塞 C 端上线）
-1. **tushare 官方授权三件**（书面回复/条款文本/白名单+来源解耦）0/3，11-12 到期——owner 催办（清单 `owner-signoff-checklist.md` B1-B6）；**安全半三项**（值班 8 格/寻呼网关+ack/staging 演练或路径 B owner 书面）并行，任一 OPEN 不签半。
+1. **tushare 官方授权三件**（书面回复/条款文本/白名单+来源解耦）**L245 裁定（2026-12-29）**：①未闭环（协议反证）/②已落档（授权反证）/③ PARTIAL——权限表须向 mirror 索取；数据半签字=不签（永久性约束）；唯一继续催办项=向 mirror 索取权限表 + 可展示字段清单；**安全半三项**（值班 8 格/寻呼网关+ack/staging 演练或路径 B owner 书面）并行，任一 OPEN 不签半。
 2. **C 端 AI 展示卡 AI-1/2/3 签认**：证据链 A3→A4→A7→H3 在途（E-AI1-01 在途；AI-2/3 红项证据 A7 出、修复 A6）；RT 高危 3 条须先消（证据加 commit/CI 锚、多样本覆盖、FakeProvider 改显式+来源证明）。
 3. **F1 取数合规 residual**：SEC-011 未闭环（与 1 同源，拿到 tuaremax/官方书面授权才消）。
 
