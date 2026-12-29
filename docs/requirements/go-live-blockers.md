@@ -13,7 +13,7 @@
 
 ## 1. 三项主卡点
 
-### G1 数据源授权：tushare 授权三件 + mirror 转售授权（责任人 H4，deadline 2026-11-12）
+### G1 数据源授权：tushare 授权三件 + mirror 转售授权（责任人 H4，deadline 2026-11-12）—— **仍 OPEN**（三件 0/3，owner 外部事项，L0 无权代为闭合）
 
 | 子件 | 当前状态 | 缺什么 | 关闭条件 | 证据应落 |
 | --- | --- | --- | --- | --- |
@@ -22,7 +22,8 @@
 | ③ 白名单 + 来源解耦 | **PARTIAL**：工程侧已解耦——`services/ingest/.env` 的 `TUSHARE_API_URL=https://tuaremax.top`（第三方 mirror），业务层无 tushare 标识；技术缺口 SEC-007/008/009 已修（2026-11-07，fail-closed + https 强制 + 限流接线）；但 mirror 无书面转售授权 | mirror（tuaremax.top）的转售/再分发书面授权，或切回官方端点并由①覆盖 | 书面授权入档；或切回官方 `api.tushare.pro` 且①覆盖，并完成全量回补 | 同上 |
 
 - **不得改写的 residual 表述**：无 mirror 书面转售授权 = **C 端商用违约风险未闭环**（L100/L118），不得写「已解决」。11-12 前未取得 → 服务端拒答（fail-closed），不是降级（S0-STATUS §二.2、L76）。
-- 与 G3 的分工：G1 = 数据源许可（能不能取/能不能再分发）；G3 = 对外 entitlement 语义（能不能展示）。
+- **与 G3 的分工**：G1 = 数据源许可（能不能取/能不能再分发）；G3 = 对外 entitlement 语义（能不能展示）。
+- **2026-12-29 L242 注**：G3 已裁定「对外语义满足/关闭」（路径 (c)，C 端展示面无 tushare 衍生），但 **G1 本身仍 OPEN**——三件 0/3（①官方书面回复 PENDING-H4、②条款文本 PENDING-H4、③mirror 转售授权 PARTIAL）全部属 owner 外部事项，L0 无权代为闭合。G1 不因 G3 关闭而关闭；其 residual（SEC-011）不阻塞 go-live（因 C 端不展示 tushare 衍生），但须在放行说明 residual 行显著列出并继续催办。
 
 ### G2 C 端 AI 展示卡 AI-1 / AI-2 / AI-3 签发（责任人 H3，task-11）
 
